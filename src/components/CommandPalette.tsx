@@ -16,7 +16,22 @@ type Command = {
   action: () => void
 }
 
+const SECTION_OFFSETS: Record<string, number> = {
+  top: 0,
+  about: 720 + 1300,
+  journey: 2000 + 1300,
+  work: 4000 + 1300,
+  freelance: 6000 + 1300,
+  research: 6720 + 1300,
+  graph: 7440 + 1300,
+  contact: 8160 + 1300,
+}
+
 const goTo = (id: string) => {
+  if (id in SECTION_OFFSETS) {
+    window.scrollTo({ top: SECTION_OFFSETS[id], behavior: 'smooth' })
+    return
+  }
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
 }
 

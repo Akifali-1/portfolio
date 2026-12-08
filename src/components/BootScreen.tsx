@@ -1,31 +1,55 @@
 import { useEffect, useRef, useState } from 'react'
 import { sound } from '../sound'
-import { SWEEP_EASE, circleAt, coverRadius } from '../lib/circle'
-
-const BOOT_INIT_DURATION_MS = 2200 // counter duration (unchanged)
-const ARM_MS = 160
-const COVER_MS = 700
-const REVEAL_MS = 820
 
 type BootScreenProps = {
-  onReveal: () => void // hero starts entering as the paper circle recedes
-  onComplete: () => void // unmount the boot layer
+  onReveal: () => void
+  onComplete: () => void
   reducedMotion: boolean
 }
 
-type Phase = 'loading' | 'arming' | 'covering' | 'revealing'
+const BUBBLE_SPECS: readonly [number, number, number, number][] = [
+  [-430, -190, 38, 250],
+  [390, -220, 30, 330],
+  [-300, 210, 46, 420],
+  [470, 130, 42, 500],
+  [30, -280, 26, 580],
+  [-520, 40, 24, 660],
+  [180, 220, 34, 740],
+  [-130, -150, 20, 820],
+  [290, -30, 22, 900],
+]
+
+const clamp = (x: number) => Math.max(0, Math.min(1, x))
+const inOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+const back = (x: number) => 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2)
+
+function organicRadius(t: number, i: number): string {
+  const w = (k: number) => Math.round(50 + 10 * Math.sin(t / 360 + i * 2.3 + k))
+  const a = w(0)
+  const b = w(2)
+  const c = w(4)
+  const d = w(1)
+  return `${a}% ${100 - a}% ${b}% ${100 - b}% / ${c}% ${d}% ${100 - d}% ${100 - c}%`
+}
+
+function organicPoints(r: number, cx: number, cy: number, t: number): string {
+  const pts: string[] = []
+  for (let k = 0; k <= 72; k++) {
+    const a = (k / 72) * Math.PI * 2
+    const m = 1 + 0.05 * Math.sin(2 * a + t / 340) + 0.03 * Math.sin(3 * a - t / 270 + 1.4)
+    pts.push(`${(cx + Math.cos(a) * r * m).toFixed(1)}px ${(cy + Math.sin(a) * r * m).toFixed(1)}px`)
+  }
+  return pts.join(', ')
+}
 
 export function BootScreen({ onReveal, onComplete, reducedMotion }: BootScreenProps) {
-  const [phase, setPhase] = useState<Phase>('loading')
-  const [progress, setProgress] = useState(0)
-  const lastTickRef = useRef(0)
-  const paperRef = useRef<HTMLDivElement>(null)
-
-  // Keep the latest callbacks without restarting the animation effects.
+  const [frame, setFrame] = useState({ t: 0, bt: 0, vw: 1280, vh: 720 })
   const callbacks = useRef({ onReveal, onComplete })
   callbacks.current = { onReveal, onComplete }
+  const revealedRef = useRef(false)
+  const completedRef = useRef(false)
+  const lastTickRef = useRef(0)
 
-  // PHASE 1: counter (unchanged)
   useEffect(() => {
     if (reducedMotion) {
       callbacks.current.onReveal()
@@ -34,88 +58,168 @@ export function BootScreen({ onReveal, onComplete, reducedMotion }: BootScreenPr
     }
 
     let raf = 0
-    const startTime = performance.now()
+    let start: number | null = null
 
     const tick = (now: number) => {
-      const elapsed = now - startTime
-      const raw = Math.min(elapsed / BOOT_INIT_DURATION_MS, 1)
-      const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2
-      setProgress(eased)
+      if (start === null) start = now
+      const bt = (now - start) * 1.35
+      const vw = window.innerWidth || 1280
+      const vh = window.innerHeight || 720
+      setFrame({ t: now, bt, vw, vh })
 
-      const milestone = Math.floor(eased * 4)
+      const clock = clamp(bt / 2150)
+      const load = clock < 0.5 ? 2 * clock * clock : 1 - Math.pow(-2 * clock + 2, 2) / 2
+      const milestone = Math.floor(load * 4)
       if (milestone > lastTickRef.current && milestone <= 4) {
         lastTickRef.current = milestone
         sound.playClick(420 + milestone * 90, 0.012)
       }
 
-      if (raw < 1) {
-        raf = window.requestAnimationFrame(tick)
-      } else {
-        setPhase('arming')
+      if (bt >= 3350 && !revealedRef.current) {
+        revealedRef.current = true
+        sound.playCurtainReveal()
+        callbacks.current.onReveal()
       }
+
+      if (bt >= 4200) {
+        if (!completedRef.current) {
+          completedRef.current = true
+          callbacks.current.onComplete()
+        }
+        return
+      }
+
+      raf = window.requestAnimationFrame(tick)
     }
 
     raf = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(raf)
   }, [reducedMotion])
 
-  // PHASE 2: short pause, then the paper circle starts at the top centre
-  useEffect(() => {
-    if (phase !== 'arming') return
-    const t = window.setTimeout(() => setPhase('covering'), ARM_MS)
-    return () => window.clearTimeout(t)
-  }, [phase])
+  if (reducedMotion) return null
 
-  // PHASE 3: the circle grows until the whole viewport is paper
-  useEffect(() => {
-    if (phase !== 'covering') return
-    const el = paperRef.current
-    if (!el) return
-    sound.playCurtainReveal()
-    const r = coverRadius()
-    const cover = el.animate([{ clipPath: circleAt(0) }, { clipPath: circleAt(r) }], {
-      duration: COVER_MS,
-      easing: SWEEP_EASE,
-      fill: 'forwards',
-    })
-    cover.onfinish = () => setPhase('revealing')
-  }, [phase])
+  const { t, bt, vw, vh } = frame
+  const cx = vw / 2
+  const cy = vh / 2
+  const scale = Math.max(0.55, Math.min(vw / 1280, vh / 720))
+  const coverR = Math.hypot(cx, cy) + 120
 
-  // PHASE 4: the same circle recedes to the top and uncovers the hero
-  useEffect(() => {
-    if (phase !== 'revealing') return
-    const el = paperRef.current
-    callbacks.current.onReveal()
-    if (!el) {
-      callbacks.current.onComplete()
-      return
+  const clock = clamp(bt / 2150)
+  const load = clock < 0.5 ? 2 * clock * clock : 1 - Math.pow(-2 * clock + 2, 2) / 2
+
+  let absorbed = 0
+  const bubbles = BUBBLE_SPECS.map((s, i) => {
+    const born = back(clamp((bt - i * 45) / 420))
+    const p = inOut(clamp((bt - s[3]) / 1150))
+    absorbed += clamp((p - 0.75) / 0.25)
+    const swirl = Math.sin(p * Math.PI) * (i % 2 ? 70 : -70)
+    const sx = s[0] * scale
+    const sy = s[1] * scale
+    const len = Math.hypot(sx, sy) || 1
+    const x = sx * (1 - p) - (sy / len) * swirl * scale
+    const by = sy * (1 - p) + (sx / len) * swirl * scale
+    const r = Math.max(0, s[2] * scale * born * (1 - 0.35 * clamp((p - 0.8) / 0.2)))
+    return {
+      left: cx + x - r,
+      top: cy + by - r,
+      size: 2 * r,
+      borderRadius: organicRadius(t, i),
     }
-    const r = coverRadius()
-    const reveal = el.animate([{ clipPath: circleAt(r) }, { clipPath: circleAt(0) }], {
-      duration: REVEAL_MS,
-      easing: SWEEP_EASE,
-      fill: 'forwards',
-    })
-    reveal.onfinish = () => callbacks.current.onComplete()
-  }, [phase])
+  })
 
-  const percent = Math.round(progress * 100)
+  const core = Math.max(0, (40 * back(clamp(bt / 500)) + 105 * (0.6 * (absorbed / 9) + 0.4 * load)) * scale)
+  const gooing = bt < 2650
+  const grow = inOut(clamp((bt - 2650) / 650))
+  const open = inOut(clamp((bt - 3350) / 850))
+  const paperR = core + (coverR - core) * grow
+  const paperClip =
+    open > 0
+      ? `polygon(evenodd, 0px 0px, ${vw}px 0px, ${vw}px ${vh}px, 0px ${vh}px, 0px 0px, ${organicPoints(coverR * open, cx, cy, t)}, 0px 0px)`
+      : `polygon(${organicPoints(paperR, cx, cy, t)})`
+
+  const loaderOpacity = 1 - clamp((bt - 2450) / 250)
+  const percent = String(Math.round(load * 100)).padStart(3, '0')
 
   return (
-    <div className={`boot-curtain-stage is-${phase}`} aria-label="Loading portfolio">
-      {/* Centered 0-100% loader (unchanged) */}
-      <div className={`boot-minimal-loader ${phase !== 'loading' ? 'is-hidden' : ''}`}>
+    <div
+      className="boot-curtain-stage"
+      aria-label="Loading portfolio"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 105,
+        background: open > 0 ? 'transparent' : '#14161B',
+        pointerEvents: 'all',
+      }}
+    >
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+        <filter id="boot-goo" x="-10%" y="-10%" width="120%" height="120%">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="13" result="b" />
+          <feColorMatrix in="b" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -11" />
+        </filter>
+      </svg>
+
+      {gooing && (
+        <div style={{ position: 'absolute', inset: 0, filter: 'url(#boot-goo)' }} aria-hidden="true">
+          {bubbles.map((b, i) => (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                left: `${b.left}px`,
+                top: `${b.top}px`,
+                width: `${b.size}px`,
+                height: `${b.size}px`,
+                background: '#E8E1D3',
+                borderRadius: b.borderRadius,
+              }}
+            />
+          ))}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: '#E8E1D3',
+              clipPath: `polygon(${organicPoints(core, cx, cy, t)})`,
+            }}
+          />
+        </div>
+      )}
+
+      {!gooing && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: '#E8E1D3',
+            clipPath: paperClip,
+          }}
+        />
+      )}
+
+      <div
+        className="boot-minimal-loader"
+        style={{
+          position: 'fixed',
+          left: '50%',
+          bottom: '48px',
+          transform: 'translateX(-50%)',
+          width: 'min(340px, calc(100vw - 56px))',
+          display: 'grid',
+          gap: '12px',
+          opacity: loaderOpacity,
+          pointerEvents: 'none',
+        }}
+      >
         <div className="boot-minimal-header">
           <span className="boot-minimal-tag">SYS.LOAD</span>
-          <span className="boot-minimal-percent">{String(percent).padStart(3, '0')}%</span>
+          <span className="boot-minimal-percent">{percent}%</span>
         </div>
         <div className="boot-minimal-track">
-          <span className="boot-minimal-fill" style={{ transform: `scaleX(${progress.toFixed(4)})` }} />
+          <span className="boot-minimal-fill" style={{ transform: `scaleX(${load.toFixed(4)})` }} />
         </div>
       </div>
-
-      {/* Paper circle: covers from the top, then recedes to reveal the hero */}
-      <div ref={paperRef} className="boot-paper" aria-hidden="true" />
     </div>
   )
 }
