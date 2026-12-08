@@ -3,14 +3,7 @@ import { flushSync } from 'react-dom'
 import { AkifMark } from './AkifMark'
 import { clientProjects, projects, siteConfig, type Project } from '../data'
 import { runInkThemeTransition } from '../lib/inkThemeTransition'
-import {
-  HERO_H,
-  HERO_SHEETS,
-  HERO_W,
-  SHEET_ORIGIN,
-  createThreadHeroGL,
-  type ThreadHeroGL,
-} from '../lib/threadHeroGL'
+import { createOrbitalSculpture, type OrbitalSculptureHandle } from '../lib/orbitalSculpture'
 
 type ThreadStoryProps = {
   booted: boolean
@@ -32,7 +25,6 @@ const MONO = "'IBM Plex Mono', monospace"
 
 const HOLD = 1300
 const UNFOLD = 1150
-const K = 0.5
 const SCROLL_MAX = 8760 + HOLD
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x))
@@ -77,11 +69,11 @@ function pointAt(T: PathData, f: number): [number, number] {
   ]
 }
 
-const TA = [579, 397, 614, 488, 704, 504, 804, 448, 876, 398, 924, 326, 1000, 306]
-const TB = [579, 397, 614, 488, 690, 542, 780, 555, 868, 562, 940, 545, 1010, 505]
+const TA = [539, 424, 564, 496, 616, 498, 660, 444]
+const TB = [539, 424, 566, 512, 608, 518, 646, 476]
 const tailPath = (e: number) => {
   const q = TA.map((a, i) => lerp(a, TB[i], e))
-  return `M${q[0]} ${q[1]} C${q.slice(2, 8).join(' ')} S${q[10]} ${q[11]} ${q[12]} ${q[13]}`
+  return `M${q[0]} ${q[1]} C${q[2]} ${q[3]} ${q[4]} ${q[5]} ${q[6]} ${q[7]}`
 }
 
 const FIELD = [
@@ -316,16 +308,14 @@ export function ThreadStory({
     sp: 0,
     hover: null as number | null,
     fh: null as number | null,
-    sh: null as number | null,
     vw: typeof window !== 'undefined' ? window.innerWidth : 1280,
     vh: typeof window !== 'undefined' ? window.innerHeight : 720,
   })
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const glRef = useRef<ThreadHeroGL | null>(null)
+  const glRef = useRef<OrbitalSculptureHandle | null>(null)
   const glFailedRef = useRef(false)
   const heroURef = useRef(0)
-  const hvRef = useRef<[number, number, number, number]>([0, 0, 0, 0])
   const autoRef = useRef<number | null>(null)
   const nowRef = useRef(0)
   const targetRef = useRef(0)
@@ -336,13 +326,15 @@ export function ThreadStory({
   const cxRef = useRef(640)
   const cyRef = useRef(360)
   const seenRef = useRef(false)
-  const shRef = useRef<number | null>(null)
-  shRef.current = state.sh
   const isLightRef = useRef(isLight)
   isLightRef.current = isLight
+  const reducedMotionRef = useRef(reducedMotion)
+  reducedMotionRef.current = reducedMotion
 
   const scale = Math.min(state.vw / 1280, state.vh / 720)
   const designW = Math.max(1280, state.vw / (scale || 1))
+  const designWRef = useRef(designW)
+  designWRef.current = designW
   const extraX = (designW - 1280) / 2
   const offsetY = Math.max(0, (state.vh - 720 * scale) / 2)
   const viewMetricsRef = useRef({ scale, offsetY })
@@ -472,20 +464,24 @@ export function ThreadStory({
 
       if (!glRef.current && !glFailedRef.current && canvasRef.current) {
         try {
-          glRef.current = createThreadHeroGL(canvasRef.current, () => {
-            glFailedRef.current = true
+          const handle = createOrbitalSculpture({
+            canvas: canvasRef.current,
+            transparent: true,
+            lightMode: isLightRef.current,
+            smallScreen: (window.innerWidth || 1280) < 720,
           })
+          handle.resize(712, 586)
+          glRef.current = handle
         } catch {
           glFailedRef.current = true
         }
       }
 
-      for (let i = 0; i < 4; i++) {
-        hvRef.current[i] += ((shRef.current === i && heroURef.current >= 1 ? 1 : 0) - hvRef.current[i]) * 0.14
-      }
-
       if (glRef.current && !glFailedRef.current && targetRef.current < HOLD + 760) {
-        glRef.current.draw(heroURef.current, hvRef.current, t / 1000, isLightRef.current)
+        const halfW = designWRef.current / 2 || 640
+        const px = Math.max(-1, Math.min(1, (cxRef.current - halfW) / halfW))
+        const py = Math.max(-1, Math.min(1, -(cyRef.current - 360) / 360))
+        glRef.current.renderFrame(heroURef.current, t / 1000, px, py, 0, reducedMotionRef.current)
       }
 
       raf = requestAnimationFrame(tick)
@@ -497,6 +493,10 @@ export function ThreadStory({
       glRef.current = null
     }
   }, [booted])
+
+  useEffect(() => {
+    glRef.current?.setLightMode(isLight)
+  }, [isLight])
 
   const go = useCallback(
     (to: number) => () => {
@@ -512,7 +512,7 @@ export function ThreadStory({
     targetRef.current = 0
     startRef.current = nowRef.current - 200
     autoRef.current = nowRef.current
-    setState((s) => ({ ...s, y: 0, bt: 200, sh: null }))
+    setState((s) => ({ ...s, y: 0, bt: 200 }))
   }, [])
 
   const handleThemeToggle = useCallback(
@@ -539,7 +539,7 @@ export function ThreadStory({
     [onSelectProject],
   )
 
-  const { v, t, bt, sp, hover, fh, sh, vw, vh } = state
+  const { v, t, bt, sp, hover, fh, vw, vh } = state
   const raw = state.y
   const y = Math.max(0, raw - HOLD)
 
@@ -729,10 +729,8 @@ export function ThreadStory({
         : u < 0.8
           ? '03 / REVEALING'
           : u < 1
-            ? '04 / CONTENT HINTS'
-            : sh !== null
-              ? '05 / INTERACTIVE STATE'
-              : '06 / SETTLED'
+            ? '04 / ORBITING'
+            : '06 / SETTLED'
 
   const manifestoBgStyle: CSSProperties = {
     backgroundColor: pal.paperBg,
@@ -792,93 +790,48 @@ export function ThreadStory({
             <path d={`M${designW} 530 L${designW - 86 - extraX * 0.4} 569 ${designW - 155 - extraX * 0.6} 584 ${designW - 216 - extraX * 0.8} 650 ${designW - 240 - extraX} 720 ${designW} 720Z`} fill={pal.heroMt2} />
           </svg>
 
-          {/* 3D WebGL scroll & interactive sheets (shifted right to clear AKIF & bio) */}
-          <div style={{ position: 'absolute', left: `${extraX + 96}px`, top: '120px', width: `${HERO_W}px`, height: `${HERO_H}px`, transformOrigin: '0 0', transform: 'scale(0.76555)' }}>
-            <svg width={HERO_W} height={HERO_H} viewBox={`0 0 ${HERO_W} ${HERO_H}`} aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}>
+          {/* Red thread tail linking AKIF seal into the orbital ring */}
+          <svg
+            width={designW}
+            height="720"
+            viewBox={`0 0 ${designW} 720`}
+            aria-hidden="true"
+            style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}
+          >
+            <g transform={`translate(${extraX}, 0)`}>
               <path
-                d={tailPath(inOut(ramp(u, 0.2, 0.75)))}
+                d={tailPath(inOut(ramp(u, 0.15, 0.85)))}
                 fill="none"
                 stroke="#b4140f"
-                strokeWidth="3.4"
+                strokeWidth="2.6"
                 strokeLinecap="round"
                 style={{ opacity: ramp(sealAmt, 0.6, 1) }}
               />
-            </svg>
+            </g>
+          </svg>
 
-            <div style={{ position: 'absolute', left: 0, top: 0, width: `${HERO_W}px`, height: `${HERO_H}px`, transform: `translate(${fx.toFixed(1)}px, ${fy.toFixed(1)}px)` }}>
-              <img
-                src="/thread/sheets-fallback.webp"
-                alt="Four unrolled paper sheets with ink paintings"
-                style={{ position: 'absolute', left: `${SHEET_ORIGIN.x}px`, top: `${SHEET_ORIGIN.y}px`, width: `${SHEET_ORIGIN.w}px`, display: glFailedRef.current ? 'block' : 'none' }}
-              />
-              <canvas
-                ref={canvasRef}
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  width: `${HERO_W}px`,
-                  height: `${HERO_H}px`,
-                  pointerEvents: 'none',
-                  filter: isLight ? 'drop-shadow(0 18px 34px rgba(16,28,53,0.14))' : 'none',
-                }}
-              />
-              <svg width={HERO_W} height={HERO_H} viewBox={`0 0 ${HERO_W} ${HERO_H}`} aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
-                {[3, 2, 1, 0].map((i) => {
-                  const sheet = HERO_SHEETS[i]
-                  const pts = sheet.pts.map((q) => `${SHEET_ORIGIN.x + q[0] * K},${SHEET_ORIGIN.y + q[1] * K}`).join(' ')
-                  return (
-                    <polygon
-                      key={sheet.name}
-                      points={pts}
-                      fill="transparent"
-                      style={{ pointerEvents: u >= 1 ? 'auto' : 'none', cursor: 'pointer' }}
-                      onMouseEnter={() => {
-                        if (heroURef.current >= 1) setState((s) => ({ ...s, sh: i }))
-                      }}
-                      onMouseLeave={() => setState((s) => ({ ...s, sh: null }))}
-                      onClick={go(sheet.to)}
-                    />
-                  )
-                })}
-              </svg>
-              {HERO_SHEETS.map((p, i) => {
-                const a = ramp(u, 0.84 + i * 0.035, 0.9 + i * 0.035)
-                return (
-                  <button
-                    key={p.name}
-                    type="button"
-                    onClick={go(p.to)}
-                    onMouseEnter={() => {
-                      if (heroURef.current >= 1) setState((s) => ({ ...s, sh: i }))
-                    }}
-                    onMouseLeave={() => setState((s) => ({ ...s, sh: null }))}
-                    style={{
-                      position: 'absolute',
-                      left: `${SHEET_ORIGIN.x + p.lab[0] * K - 6}px`,
-                      top: `${SHEET_ORIGIN.y + p.lab[1] * K - 6}px`,
-                      padding: '6px',
-                      background: 'none',
-                      border: 0,
-                      color: '#1d1815',
-                      fontFamily: MONO,
-                      fontSize: '16px',
-                      fontWeight: 500,
-                      letterSpacing: '1px',
-                      lineHeight: '20px',
-                      whiteSpace: 'nowrap',
-                      cursor: 'pointer',
-                      opacity: a,
-                      visibility: a > 0 ? 'visible' : 'hidden',
-                      transform: `translateY(${(1 - a) * 8 - hvRef.current[i] * 3}px)`,
-                    }}
-                  >
-                    <span style={{ color: '#a8140d' }}>0{i + 1}</span> / {p.name}
-                  </button>
-                )
-              })}
-            </div>
+          {/* Right-side 3D Orbital Parchment Sculpture */}
+          <div
+            style={{
+              position: 'absolute',
+              left: `${extraX + 548}px`,
+              top: '52px',
+              width: '712px',
+              height: '586px',
+              transform: `translate(${fx.toFixed(1)}px, ${fy.toFixed(1)}px)`,
+              pointerEvents: 'none',
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              aria-hidden="true"
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'block',
+                filter: isLight ? 'drop-shadow(0 18px 34px rgba(16,28,53,0.14))' : 'none',
+              }}
+            />
           </div>
 
           <div style={{ position: 'absolute', left: `${82 + extraX}px`, top: '138px', width: '900px', height: '569px', transformOrigin: '0 0', transform: 'scale(0.646)', pointerEvents: 'none' }}>
@@ -2014,10 +1967,10 @@ export function ThreadStory({
               position: 'absolute',
               zIndex: 12,
               pointerEvents: 'none',
-              left: `${cxRef.current * scale - (hover !== null || sh !== null ? 32 : 8)}px`,
-              top: `${offsetY + cyRef.current * scale - (hover !== null || sh !== null ? 32 : 8)}px`,
-              width: `${hover !== null || sh !== null ? 64 : 16}px`,
-              height: `${hover !== null || sh !== null ? 64 : 16}px`,
+              left: `${cxRef.current * scale - (hover !== null ? 32 : 8)}px`,
+              top: `${offsetY + cyRef.current * scale - (hover !== null ? 32 : 8)}px`,
+              width: `${hover !== null ? 64 : 16}px`,
+              height: `${hover !== null ? 64 : 16}px`,
               boxSizing: 'border-box',
               borderRadius: '50%',
               border: '1.5px solid #EDE7D9',
@@ -2034,7 +1987,7 @@ export function ThreadStory({
               opacity: seenRef.current ? 1 : 0,
             }}
           >
-            {hover !== null ? 'VIEW' : sh !== null ? 'OPEN' : ''}
+            {hover !== null ? 'VIEW' : ''}
           </div>
         )}
       </div>
