@@ -174,7 +174,7 @@ export function createThreadHeroGL(cv: HTMLCanvasElement, onFail: () => void): T
        for(int i=0;i<12;i++){float a=float(i)*.5236;vec2 d=vec2(cos(a)/1030.,sin(a)/490.);e+=abs(k-m(v+d*3.));halo+=m(v+d*11.);}
        e/=12.;halo/=12.;float mx=max(c.r,max(c.g,c.b));float lit=smoothstep(.08,.35,max(c.r,c.g));
        float darkAlpha=smoothstep(.006,.05,mx);
-       float lightAlpha=max(uMask*smoothstep(.008,.032,mx),smoothstep(.24,.40,mx));
+       float lightAlpha=max(uMask*smoothstep(.008,.032,mx),smoothstep(.32,.48,mx));
        float alpha=mix(darkAlpha,lightAlpha,light);
        vec3 warmShadow=max(c,vec3(.28,.20,.14));
        vec3 lifted=mix(c,mix(warmShadow,c*1.12,smoothstep(.12,.45,mx)),light);

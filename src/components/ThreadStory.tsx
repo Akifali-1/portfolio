@@ -77,8 +77,8 @@ function pointAt(T: PathData, f: number): [number, number] {
   ]
 }
 
-const TA = [622, 314, 646, 442, 720, 478, 812, 428, 884, 392, 925, 322, 1000, 306]
-const TB = [622, 314, 646, 442, 684, 534, 772, 553, 868, 562, 940, 545, 1010, 505]
+const TA = [704, 397, 718, 478, 766, 496, 830, 444, 888, 398, 928, 326, 1000, 306]
+const TB = [704, 397, 718, 478, 742, 540, 800, 555, 876, 562, 944, 545, 1010, 505]
 const tailPath = (e: number) => {
   const q = TA.map((a, i) => lerp(a, TB[i], e))
   return `M${q[0]} ${q[1]} C${q.slice(2, 8).join(' ')} S${q[10]} ${q[11]} ${q[12]} ${q[13]}`
@@ -881,15 +881,15 @@ export function ThreadStory({
             </div>
           </div>
 
-          <div style={{ position: 'absolute', left: `${96 + extraX}px`, top: '120px', width: '900px', height: '569px', transformOrigin: '0 0', transform: 'scale(0.538)', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', left: `${82 + extraX}px`, top: '138px', width: '900px', height: '569px', transformOrigin: '0 0', transform: 'scale(0.646)', pointerEvents: 'none' }}>
             <AkifMark uid="t" progress={write} seal={sealAmt} wash={isLight ? 0.28 : 0} brush theme={theme} />
           </div>
 
-          <div style={{ position: 'absolute', left: `${141 + extraX}px`, top: '416px', fontFamily: MONO, fontSize: '11px', fontWeight: 500, letterSpacing: '2.4px', whiteSpace: 'nowrap' }}>
+          <div style={{ position: 'absolute', left: `${141 + extraX}px`, top: '478px', fontFamily: MONO, fontSize: '11px', fontWeight: 500, letterSpacing: '2.4px', whiteSpace: 'nowrap' }}>
             <span style={{ display: 'inline-block', width: '18px', height: '2px', marginRight: '10px', verticalAlign: 'middle', background: pal.thread }} />
             ENGINEER / RESEARCHER / BUILDER
           </div>
-          <p style={{ position: 'absolute', left: `${141 + extraX}px`, top: '442px', margin: 0, fontFamily: MONO, fontSize: '11px', lineHeight: '17px', color: pal.heroMuted }}>
+          <p style={{ position: 'absolute', left: `${141 + extraX}px`, top: '504px', margin: 0, fontFamily: MONO, fontSize: '11px', lineHeight: '17px', color: pal.heroMuted }}>
             Building intelligent systems at the intersection
             <br />
             of machine learning, security and real-world impact.
@@ -901,7 +901,7 @@ export function ThreadStory({
             style={{
               position: 'absolute',
               left: `${141 + extraX}px`,
-              top: '494px',
+              top: '554px',
               width: '158px',
               height: '44px',
               padding: 0,
@@ -924,7 +924,7 @@ export function ThreadStory({
             style={{
               position: 'absolute',
               left: `${314 + extraX}px`,
-              top: '494px',
+              top: '554px',
               display: 'flex',
               alignItems: 'center',
               gap: '10px',
