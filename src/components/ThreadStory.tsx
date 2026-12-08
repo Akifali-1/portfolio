@@ -77,8 +77,8 @@ function pointAt(T: PathData, f: number): [number, number] {
   ]
 }
 
-const TA = [704, 397, 718, 478, 766, 496, 830, 444, 888, 398, 928, 326, 1000, 306]
-const TB = [704, 397, 718, 478, 742, 540, 800, 555, 876, 562, 944, 545, 1010, 505]
+const TA = [579, 397, 614, 488, 704, 504, 804, 448, 876, 398, 924, 326, 1000, 306]
+const TB = [579, 397, 614, 488, 690, 542, 780, 555, 868, 562, 940, 545, 1010, 505]
 const tailPath = (e: number) => {
   const q = TA.map((a, i) => lerp(a, TB[i], e))
   return `M${q[0]} ${q[1]} C${q.slice(2, 8).join(' ')} S${q[10]} ${q[11]} ${q[12]} ${q[13]}`
@@ -354,9 +354,9 @@ export function ThreadStory({
     const ex = (dw - 1280) / 2
     const R = dw - 44
     const L = 84
-    const P1 = mkPath(591 + ex, 543, [
-      [618 + ex, 590, 610 + ex, 625, 640 + ex, 660],
-      [700 + ex, 740, R - 136, 780, R, 920],
+    const P1 = mkPath(687 + ex, 543, [
+      [708 + ex, 590, 702 + ex, 625, 728 + ex, 660],
+      [780 + ex, 740, R - 136, 780, R, 920],
       [R, 940, R, 980, R, 1010],
       [R, 1070, R - 26, 1110, R - 36, 1150],
       [R - 36, 1177.6, R - 58.4, 1200, R - 86, 1200],
@@ -792,8 +792,8 @@ export function ThreadStory({
             <path d={`M${designW} 530 L${designW - 86 - extraX * 0.4} 569 ${designW - 155 - extraX * 0.6} 584 ${designW - 216 - extraX * 0.8} 650 ${designW - 240 - extraX} 720 ${designW} 720Z`} fill={pal.heroMt2} />
           </svg>
 
-          {/* 3D WebGL scroll & interactive sheets (centered relative to 1280) */}
-          <div style={{ position: 'absolute', left: `${extraX}px`, top: '120px', width: `${HERO_W}px`, height: `${HERO_H}px`, transformOrigin: '0 0', transform: 'scale(0.76555)' }}>
+          {/* 3D WebGL scroll & interactive sheets (shifted right to clear AKIF & bio) */}
+          <div style={{ position: 'absolute', left: `${extraX + 96}px`, top: '120px', width: `${HERO_W}px`, height: `${HERO_H}px`, transformOrigin: '0 0', transform: 'scale(0.76555)' }}>
             <svg width={HERO_W} height={HERO_H} viewBox={`0 0 ${HERO_W} ${HERO_H}`} aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}>
               <path
                 d={tailPath(inOut(ramp(u, 0.2, 0.75)))}
