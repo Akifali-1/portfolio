@@ -29,6 +29,7 @@ export type OrbitalSculptureHandle = {
   domElement: HTMLCanvasElement
   resize: (width: number, height: number) => void
   setLightMode: (light: boolean) => void
+  warmUp?: () => void
   renderFrame: (
     progress: number,
     elapsed: number,
@@ -1836,8 +1837,8 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   scene.add(contourLight)
 
   const maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
-  const TEX_W = smallScreen ? 2048 : 4096
-  const TEX_H = smallScreen ? 384 : 640
+  const TEX_W = smallScreen ? 1536 : 2048
+  const TEX_H = smallScreen ? 320 : 512
   const PX_PER_UNIT_U = TEX_W / (2 * Math.PI * R0)
   const PX_PER_UNIT_V = TEX_H / WIDTH
 
@@ -2477,6 +2478,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     pointerOverCanvas = false,
   ) => {
     const p = Math.max(0, Math.min(1, progress))
+    if (p > 0.001 && !warmedUp) {
+      warmUp()
+    }
     const morphEase = smoothstep(0.0, 1.0, p)
 
     const zNow = cameraZFor(morphEase)
@@ -2678,29 +2682,34 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     renderer.render(scene, camera)
   }
 
-  // Warm up all WebGL shader programs upfront so scrolling past progress 0 incurs zero compile stalls
-  bandMeshEntries.forEach((e) => {
-    e.compMesh.visible = true
-    e.leadArmMesh.visible = true
-    e.trailArmMesh.visible = true
-  })
-  threadMesh.visible = true
-  pearls.forEach((p) => (p.visible = true))
-  coreGroup.visible = true
-  renderer.compile(scene, camera)
-  bandMeshEntries.forEach((e) => {
-    e.compMesh.visible = false
-    e.leadArmMesh.visible = false
-    e.trailArmMesh.visible = false
-  })
-  threadMesh.visible = false
-  pearls.forEach((p) => (p.visible = false))
-  coreGroup.visible = false
+  let warmedUp = false
+  const warmUp = () => {
+    if (warmedUp) return
+    warmedUp = true
+    bandMeshEntries.forEach((e) => {
+      e.compMesh.visible = true
+      e.leadArmMesh.visible = true
+      e.trailArmMesh.visible = true
+    })
+    threadMesh.visible = true
+    pearls.forEach((p) => (p.visible = true))
+    coreGroup.visible = true
+    renderer.compile(scene, camera)
+    bandMeshEntries.forEach((e) => {
+      e.compMesh.visible = false
+      e.leadArmMesh.visible = false
+      e.trailArmMesh.visible = false
+    })
+    threadMesh.visible = false
+    pearls.forEach((p) => (p.visible = false))
+    coreGroup.visible = false
+  }
 
   return {
     domElement: renderer.domElement,
     resize,
     setLightMode,
+    warmUp,
     renderFrame,
     dispose() {
       sculptureRoot.remove(openFrame.group)

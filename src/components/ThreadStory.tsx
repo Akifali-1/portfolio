@@ -352,6 +352,12 @@ export function ThreadStory({
   const nowRef = useRef(0)
   const targetRef = useRef(0)
   const startRef = useRef<number | null>(null)
+  const btAccRef = useRef(0)
+  const bootedRef = useRef(booted)
+  bootedRef.current = booted
+  const initFramesRef = useRef(0)
+  const initialRenderedRef = useRef(false)
+  const warmedRef = useRef(false)
   const spSmoothRef = useRef(0)
   const mxRef = useRef(640)
   const myRef = useRef(360)
@@ -580,12 +586,14 @@ export function ThreadStory({
   useEffect(() => {
     if (!booted) return
     startRef.current = null
+    btAccRef.current = 0
   }, [booted])
 
   useEffect(() => {
     glFailedRef.current = false
     lastCanvasSizeRef.current = { w: 0, h: 0 }
     lastRafTRef.current = null
+    initFramesRef.current = 0
     let raf = 0
     const tick = (t: number) => {
       if (startRef.current === null) startRef.current = t
@@ -595,6 +603,11 @@ export function ThreadStory({
       const ptrAlpha = 1 - Math.exp(-14 * dt)
       const yAlpha = 1 - Math.exp(-10.5 * dt)
       const spAlpha = 1 - Math.exp(-6.5 * dt)
+
+      if (bootedRef.current) {
+        btAccRef.current += Math.min(55, dt * 1000) * 1.35
+      }
+      const nextBt = bootedRef.current ? btAccRef.current : 0
 
       const ptrMoving =
         seenRef.current &&
@@ -628,21 +641,21 @@ export function ThreadStory({
         spSmoothRef.current += (spTarget - spSmoothRef.current) * spAlpha
         if (Math.abs(spTarget - spSmoothRef.current) < 0.0008) spSmoothRef.current = spTarget
 
-        const bt = booted ? (t - startRef.current!) * 1.35 : 0
         const spChanged = Math.abs(spSmoothRef.current - s.sp) > 0.0002
         const needsTimeLoop =
-          (booted && bt < 4700) ||
+          (bootedRef.current && nextBt < 4700) ||
           autoRef.current !== null ||
-          scrollY >= 3280 && scrollY < 6000 ||
+          (scrollY >= 3280 && scrollY < 6000) ||
           scrollY >= 6000
 
         if (!yChanged && s.v === 0 && !spChanged && !ptrMoving && !needsTimeLoop) {
           return s
         }
-        return { ...s, y: nextY, v: targetRef.current - nextY, t, bt, sp: spSmoothRef.current }
+        return { ...s, y: nextY, v: targetRef.current - nextY, t, bt: nextBt, sp: spSmoothRef.current }
       })
 
-      if (!glRef.current && !glFailedRef.current && canvasRef.current) {
+      initFramesRef.current += 1
+      if (!glRef.current && !glFailedRef.current && canvasRef.current && (bootedRef.current || initFramesRef.current >= 3)) {
         try {
           const handle = createOrbitalSculpture({
             canvas: canvasRef.current,
@@ -657,7 +670,17 @@ export function ThreadStory({
         }
       }
 
-      if (glRef.current && !glFailedRef.current && (targetRef.current < HOLD + 760 || nextYSmooth < HOLD + 760) && canvasRef.current) {
+      if (
+        glRef.current &&
+        !glFailedRef.current &&
+        (bootedRef.current || !initialRenderedRef.current) &&
+        (targetRef.current < HOLD + 760 || nextYSmooth < HOLD + 760) &&
+        canvasRef.current
+      ) {
+        if (!warmedRef.current && bootedRef.current && nextBt >= 3550) {
+          warmedRef.current = true
+          glRef.current.warmUp?.()
+        }
         const cw = Math.max(1, Math.round(canvasRef.current.clientWidth || (isCompactRef.current ? 360 : 782)))
         const ch = Math.max(1, Math.round(canvasRef.current.clientHeight || (isCompactRef.current ? 260 : 610)))
         if (cw !== lastCanvasSizeRef.current.w || ch !== lastCanvasSizeRef.current.h) {
@@ -685,6 +708,7 @@ export function ThreadStory({
           }
         }
         glRef.current.renderFrame(curU, t / 1000, px, py, 0, reducedMotionRef.current, rayNdcX, rayNdcY, overCanvas)
+        initialRenderedRef.current = true
       }
 
       raf = requestAnimationFrame(tick)
@@ -695,7 +719,7 @@ export function ThreadStory({
       glRef.current?.dispose()
       glRef.current = null
     }
-  }, [booted])
+  }, [])
 
   useEffect(() => {
     glRef.current?.setLightMode(isLight)
@@ -715,6 +739,7 @@ export function ThreadStory({
     targetRef.current = 0
     ySmoothRef.current = 0
     startRef.current = nowRef.current - 200
+    btAccRef.current = 200
     autoRef.current = nowRef.current
     setState((s) => ({ ...s, y: 0, bt: 200 }))
   }, [])

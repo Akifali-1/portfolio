@@ -34,8 +34,8 @@ function organicRadius(t: number, i: number): string {
 
 function organicPoints(r: number, cx: number, cy: number, t: number): string {
   const pts: string[] = []
-  for (let k = 0; k <= 72; k++) {
-    const a = (k / 72) * Math.PI * 2
+  for (let k = 0; k <= 36; k++) {
+    const a = (k / 36) * Math.PI * 2
     const m = 1 + 0.05 * Math.sin(2 * a + t / 340) + 0.03 * Math.sin(3 * a - t / 270 + 1.4)
     pts.push(`${(cx + Math.cos(a) * r * m).toFixed(1)}px ${(cy + Math.sin(a) * r * m).toFixed(1)}px`)
   }
@@ -58,14 +58,18 @@ export function BootScreen({ onReveal, onComplete, reducedMotion }: BootScreenPr
     }
 
     let raf = 0
-    let start: number | null = null
+    let prevNow: number | null = null
+    let bt = 0
 
     const tick = (now: number) => {
-      if (start === null) start = now
-      const bt = (now - start) * 1.35
+      if (prevNow === null) prevNow = now
+      const dtMs = Math.min(55, Math.max(0, now - prevNow))
+      prevNow = now
+      bt += dtMs * 1.35
+      const animT = bt / 1.35
       const vw = window.innerWidth || 1280
       const vh = window.innerHeight || 720
-      setFrame({ t: now, bt, vw, vh })
+      setFrame({ t: animT, bt, vw, vh })
 
       const clock = clamp(bt / 2150)
       const load = clock < 0.5 ? 2 * clock * clock : 1 - Math.pow(-2 * clock + 2, 2) / 2
@@ -178,9 +182,12 @@ export function BootScreen({ onReveal, onComplete, reducedMotion }: BootScreenPr
           <div
             style={{
               position: 'absolute',
-              inset: 0,
+              left: `${cx - core}px`,
+              top: `${cy - core}px`,
+              width: `${core * 2}px`,
+              height: `${core * 2}px`,
               background: '#E8E1D3',
-              clipPath: `polygon(${organicPoints(core, cx, cy, t)})`,
+              borderRadius: organicRadius(t, 9),
             }}
           />
         </div>
@@ -202,6 +209,7 @@ export function BootScreen({ onReveal, onComplete, reducedMotion }: BootScreenPr
         className="boot-minimal-loader"
         style={{
           position: 'fixed',
+          zIndex: 2,
           left: '50%',
           bottom: '48px',
           transform: 'translateX(-50%)',
