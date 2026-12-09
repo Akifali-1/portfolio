@@ -40,9 +40,24 @@ function getSurfaceSourceElements(shell: HTMLElement) {
     '.detail-backdrop',
   ]
 
-  return Array.from(
+  const matched = Array.from(
     new Set(selectors.flatMap((selector) => Array.from(shell.querySelectorAll<HTMLElement>(selector)))),
   )
+  if (matched.length > 0) return matched
+  return Array.from(shell.children) as HTMLElement[]
+}
+
+function drawLiveCanvases(shell: HTMLElement, context: CanvasRenderingContext2D) {
+  shell.querySelectorAll('canvas').forEach((canvasEl) => {
+    const rect = canvasEl.getBoundingClientRect()
+    if (rect.width > 1 && rect.height > 1 && canvasEl.width > 0 && canvasEl.height > 0) {
+      try {
+        context.drawImage(canvasEl, rect.left, rect.top, rect.width, rect.height)
+      } catch {
+        // Skip unreadable canvases cleanly
+      }
+    }
+  })
 }
 
 function createFallbackSnapshot(
@@ -50,6 +65,7 @@ function createFallbackSnapshot(
   height: number,
   isLight: boolean,
   center: { x: number; y: number },
+  shell?: HTMLElement,
 ) {
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -60,6 +76,7 @@ function createFallbackSnapshot(
   const baseHex = isLight ? '#F7F5F1' : '#101215'
   context.fillStyle = baseHex
   context.fillRect(0, 0, width, height)
+  if (shell) drawLiveCanvases(shell, context)
 
   const holeRadius = Math.min(76, Math.max(38, Math.min(width, height) * 0.055))
   const holeGradient = context.createRadialGradient(
@@ -91,18 +108,20 @@ async function captureViewport(shell: HTMLElement, center: { x: number; y: numbe
   const baseHex = isLight ? '#F7F5F1' : '#101215'
   const width = window.innerWidth
   const height = window.innerHeight
-  const scrollY = window.scrollY
+  const stage = shell.querySelector<HTMLElement>('[data-collapse-stage="true"]')
+  const captureRoot = stage ?? shell
+  const scrollY = stage ? 0 : window.scrollY
 
   try {
     const { default: html2canvas } = await import('html2canvas')
     const offscreenElements = new Set<Element>()
 
-    shell.querySelectorAll<HTMLElement>('main > section, .site-footer').forEach((section) => {
+    captureRoot.querySelectorAll<HTMLElement>('main > section, .site-footer').forEach((section) => {
       const rect = section.getBoundingClientRect()
       if (rect.bottom < -50 || rect.top > height + 50) offscreenElements.add(section)
     })
 
-    const capturePromise = html2canvas(shell, {
+    const capturePromise = html2canvas(captureRoot, {
       backgroundColor: baseHex,
       allowTaint: true,
       imageTimeout: 1200,
@@ -142,7 +161,7 @@ async function captureViewport(shell: HTMLElement, center: { x: number; y: numbe
     const captured = await Promise.race([capturePromise, timeoutPromise])
 
     if (!captured) {
-      return createFallbackSnapshot(width, height, isLight, center)
+      return createFallbackSnapshot(width, height, isLight, center, shell)
     }
 
     const snapshot = document.createElement('canvas')
@@ -159,6 +178,7 @@ async function captureViewport(shell: HTMLElement, center: { x: number; y: numbe
     const capturedCssHeight = captured.height / scale
     const sourceY = capturedCssHeight > height + 1 ? Math.min(scrollY, capturedCssHeight - height) : 0
     context.drawImage(captured, 0, -sourceY * scale, captured.width / scale, captured.height / scale)
+    drawLiveCanvases(shell, context)
 
     const holeRadius = Math.min(76, Math.max(38, Math.min(width, height) * 0.055))
     const holeGradient = context.createRadialGradient(
@@ -184,7 +204,7 @@ async function captureViewport(shell: HTMLElement, center: { x: number; y: numbe
 
     return snapshot
   } catch {
-    return createFallbackSnapshot(width, height, isLight, center)
+    return createFallbackSnapshot(width, height, isLight, center, shell)
   }
 }
 

@@ -36,6 +36,9 @@ export type OrbitalSculptureHandle = {
     pointerY: number,
     offsetX?: number,
     reducedMotion?: boolean,
+    rayNdcX?: number,
+    rayNdcY?: number,
+    pointerOverCanvas?: boolean,
   ) => void
   dispose: () => void
 }
@@ -1460,11 +1463,16 @@ function patchCompletionMaterial(
   morphU: { value: number },
   litBlendU: { value: number },
   openScaleU: { value: number },
+  hoverU: { value: number },
+  lightModeU: { value: number },
+  isInner: boolean,
 ) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMorphT = morphU
     shader.uniforms.uLitBlend = litBlendU
     shader.uniforms.uOpenScale = openScaleU
+    shader.uniforms.uHoverBand = hoverU
+    shader.uniforms.uLightMode = lightModeU
     shader.vertexShader =
       `attribute vec3 aOpenCenter;
 attribute vec3 aTargetWorld;
@@ -1474,7 +1482,10 @@ attribute vec3 aOpenNorm;
 attribute float aArcAmp;
 attribute vec3 aArcNormal;
 uniform float uMorphT;
-uniform float uOpenScale;\n` +
+uniform float uOpenScale;
+varying float vBandV;
+varying vec3 vHoverN;
+varying vec3 vHoverPos;\n` +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -1490,16 +1501,38 @@ uniform float uOpenScale;\n` +
   vec3 cNowV = mix(aOpenCenter * uOpenScale, aTargetCenterWorld, cmpV);
   vec3 oNowV = mix((position - aOpenCenter) * uOpenScale, aTargetWorld - aTargetCenterWorld, cmpW);
   float arcLift = sin(cmpV * 3.14159265) * aArcAmp;
-  transformed = cNowV + oNowV + aArcNormal * arcLift;`,
+  transformed = cNowV + oNowV + aArcNormal * arcLift;
+  vBandV = uv.y;
+  vHoverN = normalMatrix * objectNormal;
+  vHoverPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`,
         )
 
+    const lightLiftExpr = isInner
+      ? `vec3 lightLifted = clamp(max(gl_FragColor.rgb * 1.28 + vec3(0.16, 0.14, 0.11), vec3(0.46, 0.38, 0.30)), 0.0, 1.0);`
+      : `vec3 lightLifted = clamp(max(gl_FragColor.rgb * 1.12 + vec3(0.06, 0.045, 0.03), vec3(0.42, 0.31, 0.22)), 0.0, 1.0);`
     shader.fragmentShader =
-      `uniform float uLitBlend;\n` +
+      `uniform float uLitBlend;
+uniform float uHoverBand;
+uniform float uLightMode;
+varying float vBandV;
+varying vec3 vHoverN;
+varying vec3 vHoverPos;\n` +
       shader.fragmentShader.replace(
         '#include <colorspace_fragment>',
         `#include <colorspace_fragment>
   vec3 compUnlit = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  gl_FragColor.rgb = mix(compUnlit, gl_FragColor.rgb, uLitBlend);`,
+  ${lightLiftExpr}
+  vec3 litFinal = mix(gl_FragColor.rgb, lightLifted, uLightMode * ${isInner ? '0.82' : '0.62'});
+  gl_FragColor.rgb = mix(compUnlit, litFinal, uLitBlend);
+  if (uHoverBand > 0.002) {
+    float edgeD = min(vBandV, 1.0 - vBandV);
+    float edgeCore = smoothstep(0.068, 0.004, edgeD);
+    float edgeHalo = exp(-edgeD * 10.5) * 0.35;
+    float fres = pow(1.0 - abs(dot(normalize(vHoverN), normalize(-vHoverPos))), 2.3) * 0.45;
+    float hAmt = uHoverBand * mix(1.0, 0.52, uLightMode);
+    vec3 goldRim = mix(vec3(1.0, 0.72, 0.34), vec3(0.95, 0.56, 0.20), uLightMode);
+    gl_FragColor.rgb = clamp(gl_FragColor.rgb * (1.0 + 0.10 * hAmt) + goldRim * hAmt * (${isInner ? '0.35 * (edgeCore + fres)' : '(edgeCore * 0.85 + edgeHalo + fres * 0.45)'}), 0.0, 1.0);
+  }`,
       )
   }
   mat.customProgramCacheKey = () => cacheKey
@@ -1595,17 +1628,23 @@ function patchExtensionArmMaterial(
   texMorphU: { value: number },
   openScaleU: { value: number },
   closedTex: THREE.Texture | null,
+  hoverU: { value: number },
+  lightModeU: { value: number },
+  isInner: boolean,
 ) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMorphT = morphU
     shader.uniforms.uLitBlend = litBlendU
     shader.uniforms.uTexMorph = texMorphU
     shader.uniforms.uOpenScale = openScaleU
+    shader.uniforms.uHoverBand = hoverU
+    shader.uniforms.uLightMode = lightModeU
     if (closedTex) shader.uniforms.uClosedMap = { value: closedTex }
     applyRingUniforms(shader.uniforms, bandIndex, bumpsVec)
 
     shader.vertexShader =
       ARM_VERTEX_PREAMBLE +
+      `varying float vBandV;\nvarying vec3 vHoverN;\nvarying vec3 vHoverPos;\n` +
       shader.vertexShader
         .replace(
           '#include <uv_vertex>',
@@ -1635,10 +1674,16 @@ function patchExtensionArmMaterial(
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-  transformed = morphedArmPos;`,
+  transformed = morphedArmPos;
+  vBandV = uv.y;
+  vHoverN = normalMatrix * objectNormal;
+  vHoverPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`,
         )
 
-    let fs = `uniform float uLitBlend;\nuniform float uTexMorph;\n`
+    const lightLiftExpr = isInner
+      ? `vec3 lightLifted = clamp(max(gl_FragColor.rgb * 1.28 + vec3(0.16, 0.14, 0.11), vec3(0.46, 0.38, 0.30)), 0.0, 1.0);`
+      : `vec3 lightLifted = clamp(max(gl_FragColor.rgb * 1.08 + vec3(0.045, 0.032, 0.020), vec3(0.32, 0.23, 0.16)), 0.0, 1.0);`
+    let fs = `uniform float uLitBlend;\nuniform float uTexMorph;\nuniform float uHoverBand;\nuniform float uLightMode;\nvarying float vBandV;\nvarying vec3 vHoverN;\nvarying vec3 vHoverPos;\n`
     if (closedTex) fs += `uniform sampler2D uClosedMap;\n`
     fs += shader.fragmentShader
     if (closedTex) {
@@ -1655,7 +1700,18 @@ function patchExtensionArmMaterial(
       '#include <colorspace_fragment>',
       `#include <colorspace_fragment>
   vec3 armUnlit = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  gl_FragColor.rgb = mix(armUnlit, gl_FragColor.rgb, uLitBlend);`,
+  ${lightLiftExpr}
+  vec3 litFinal = mix(gl_FragColor.rgb, lightLifted, uLightMode * ${isInner ? '0.82' : '0.55'});
+  gl_FragColor.rgb = mix(armUnlit, litFinal, uLitBlend);
+  if (uHoverBand > 0.002) {
+    float edgeD = min(vBandV, 1.0 - vBandV);
+    float edgeCore = smoothstep(0.068, 0.004, edgeD);
+    float edgeHalo = exp(-edgeD * 10.5) * 0.42;
+    float fres = pow(1.0 - abs(dot(normalize(vHoverN), normalize(-vHoverPos))), 2.3) * 0.55;
+    float hAmt = uHoverBand * mix(1.0, 0.52, uLightMode);
+    vec3 goldRim = mix(vec3(1.0, 0.72, 0.34), vec3(0.95, 0.56, 0.20), uLightMode);
+    gl_FragColor.rgb = clamp(gl_FragColor.rgb * (1.0 + 0.12 * hAmt) + goldRim * hAmt * (${isInner ? '0.35 * (edgeCore + fres)' : '(edgeCore * 0.88 + edgeHalo + fres * 0.45)'}), 0.0, 1.0);
+  }`,
     )
     shader.fragmentShader = fs
   }
@@ -1730,8 +1786,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     antialias: true,
     powerPreference: 'high-performance',
     alpha: transparent,
+    preserveDrawingBuffer: true,
   })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, smallScreen ? 1.35 : 1.75))
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, smallScreen ? 1.5 : 1.75))
   renderer.setClearColor(0x000000, transparent ? 0 : 1)
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -1821,6 +1878,8 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   const bandSecFade = [0, 0, 0, 0].map(() => ({ value: 1 }))
   const bandCompAlpha = [0, 0, 0, 0].map(() => ({ value: 0 }))
   const bandArmAlpha = [0, 0, 0, 0].map(() => ({ value: 0 }))
+  const bandHover = [0, 1, 2, 3].map(() => ({ value: 0 }))
+  const lightModeU = { value: lightMode ? 1 : 0 }
 
   type MotifSpec = { u: number; rot: number; fn: (c: CanvasRenderingContext2D) => void }
   const buildBandTextures = (seed: number, closedMotifs: MotifSpec[]) => {
@@ -1908,12 +1967,13 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     morphT: bandMorphT[k],
     litBlend: bandLitBlend[k],
     texMorph: bandTexMorph[k],
+    hoverGlow: bandHover[k],
   }))
 
   let aspect = 16 / 9
   const cameraZFor = (me: number) => {
-    const baseZ = THREE.MathUtils.lerp(9.5, 8.45, me)
-    const refAspect = THREE.MathUtils.lerp(1.72, 1.35, me)
+    const baseZ = THREE.MathUtils.lerp(9.5, 8.92, me)
+    const refAspect = THREE.MathUtils.lerp(1.72, 1.32, me)
     return aspect < refAspect ? baseZ * (refAspect / Math.max(0.55, aspect)) : baseZ
   }
   const computeOpenScale = () => {
@@ -1971,6 +2031,7 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
       beadFade: beadFadeU,
       beadTargetWorld,
       dashFade: dashFadeU,
+      lightMode: lightModeU,
     },
     maxAnisotropy,
     smallScreen ? 1.25 : 2,
@@ -2009,7 +2070,7 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
       transparent: true,
       opacity: 0,
     })
-    patchCompletionMaterial(compInnerMat, `comp-inner-${k}`, bandMorphT[k], bandLitBlend[k], openScaleU)
+    patchCompletionMaterial(compInnerMat, `comp-inner-${k}`, bandMorphT[k], bandLitBlend[k], openScaleU, bandHover[k], lightModeU, true)
 
     const compEdgeMat = new THREE.MeshStandardMaterial({
       color: 0xeebd8a,
@@ -2019,7 +2080,7 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
       transparent: true,
       opacity: 0,
     })
-    patchCompletionMaterial(compEdgeMat, `comp-edge-${k}`, bandMorphT[k], bandLitBlend[k], openScaleU)
+    patchCompletionMaterial(compEdgeMat, `comp-edge-${k}`, bandMorphT[k], bandLitBlend[k], openScaleU, bandHover[k], lightModeU, false)
 
     const compDepthMat = createCompletionDepthMaterial(bandMorphT[k], openScaleU, `${k}`)
     materialsToDispose.push(compInnerMat, compEdgeMat, compDepthMat)
@@ -2069,6 +2130,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
       bandTexMorph[k],
       openScaleU,
       texSet.closedTex,
+      bandHover[k],
+      lightModeU,
+      false,
     )
 
     const armInnerMat = new THREE.MeshStandardMaterial({
@@ -2092,6 +2156,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
       bandTexMorph[k],
       openScaleU,
       null,
+      bandHover[k],
+      lightModeU,
+      true,
     )
 
     const armEdgeMat = new THREE.MeshStandardMaterial({
@@ -2112,6 +2179,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
       bandTexMorph[k],
       openScaleU,
       null,
+      bandHover[k],
+      lightModeU,
+      false,
     )
 
     const armDepthMat = createArmDepthMaterial(k, bumpsVec, bandMorphT[k], openScaleU)
@@ -2263,6 +2333,90 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   }
 
   let lightBase = lightMode
+
+  // Soft elliptical contact shadow under sculpture in Light Mode only (never visible in Dark Mode)
+  const contactCanvas = document.createElement('canvas')
+  contactCanvas.width = 256
+  contactCanvas.height = 128
+  const cCtx = contactCanvas.getContext('2d')!
+  const cGrad = cCtx.createRadialGradient(128, 64, 6, 128, 64, 124)
+  cGrad.addColorStop(0, 'rgba(58, 42, 28, 0.22)')
+  cGrad.addColorStop(0.55, 'rgba(68, 48, 32, 0.09)')
+  cGrad.addColorStop(1, 'rgba(68, 48, 32, 0)')
+  cCtx.fillStyle = cGrad
+  cCtx.fillRect(0, 0, 256, 128)
+  const contactTex = new THREE.CanvasTexture(contactCanvas)
+  texturesToDispose.push(contactTex)
+  const contactGeo = new THREE.PlaneGeometry(7.2, 3.2)
+  const contactMat = new THREE.MeshBasicMaterial({
+    map: contactTex,
+    transparent: true,
+    opacity: lightMode ? 1 : 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  geometriesToDispose.push(contactGeo)
+  materialsToDispose.push(contactMat)
+  const contactShadowMesh = new THREE.Mesh(contactGeo, contactMat)
+  contactShadowMesh.rotation.x = -Math.PI * 0.44
+  contactShadowMesh.position.set(0.15, -1.58, -0.45)
+  contactShadowMesh.visible = lightMode
+  scene.add(contactShadowMesh)
+
+  // Precomputed open face centerlines (in open px space) for accurate CPU hover projection across all poses
+  const openCenterLines: THREE.Vector3[][] = BAND_FACES.map((fid) => {
+    const g = openFrame.getFaceGrid(fid)
+    const pts: THREE.Vector3[] = []
+    const steps = 20
+    for (let s = 0; s <= steps; s++) {
+      const idx = Math.round((s / steps) * (g.T.length - 1))
+      const [tx, ty] = g.T[idx]
+      const [bx, by] = g.B[idx]
+      const uz = g.z[0] + (g.z[1] - g.z[0]) * (s / steps)
+      pts.push(new THREE.Vector3((tx + bx) * 0.5, (ty + by) * 0.5, uz))
+    }
+    return pts
+  })
+  const _hoverOpenPt = new THREE.Vector3()
+  const _hoverClosedPt = new THREE.Vector3()
+  const _hoverNormTmp = new THREE.Vector3()
+  const _hoverProj = new THREE.Vector3()
+  let lastHoverElapsed = 0
+
+  const applyLightModeSettings = (light: boolean) => {
+    lightModeU.value = light ? 1 : 0
+    if (light) {
+      hemiLight.color.setHex(0xfffaf2)
+      hemiLight.groundColor.setHex(0xe5ceb5)
+      hemiLight.intensity = 1.05
+      keyLight.color.setHex(0xfff5e8)
+      keyLight.intensity = 2.15
+      rimLight.color.setHex(0xffe9ce)
+      rimLight.intensity = 1.15
+      bounceLight.color.setHex(0xf2c69c)
+      bounceLight.intensity = 1.28
+      contourLight.color.setHex(0xfff2e0)
+      contourLight.intensity = 0.55
+      threadMat.color.setHex(0xd8221e)
+      threadMat.emissive.setHex(0x55100c)
+    } else {
+      hemiLight.color.setHex(0xffe4c2)
+      hemiLight.groundColor.setHex(0x090502)
+      hemiLight.intensity = 0.14
+      keyLight.color.setHex(0xfff0dc)
+      keyLight.intensity = 3.4
+      rimLight.color.setHex(0xffe0b5)
+      rimLight.intensity = 1.45
+      bounceLight.color.setHex(0xc95f20)
+      bounceLight.intensity = 0.85
+      contourLight.color.setHex(0xffd9b0)
+      contourLight.intensity = 0.22
+      threadMat.color.setHex(0xe2161f)
+      threadMat.emissive.setHex(0x4a0408)
+    }
+    contactShadowMesh.visible = light
+  }
+  applyLightModeSettings(lightMode)
   const crosshairSpecs = [
     { openPos: [-1.06, 1.48, 0.10], closedPos: [-2.85, 1.65, 0.15], size: 0.13 },
     { openPos: [-2.82, -0.36, 0.10], closedPos: [-2.95, -0.35, -0.15], size: 0.11 },
@@ -2298,6 +2452,7 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     crossMat.color.setHex(light ? 0x101c35 : 0xe8decc)
     openFrame.setLightMode(light)
     lightBase = light
+    applyLightModeSettings(light)
     if (!transparent) {
       scene.background = new THREE.Color(light ? 0xf7f5f1 : 0x000000)
     }
@@ -2317,6 +2472,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     pointerY: number,
     offsetX = 0,
     reducedMotion = false,
+    rayNdcX?: number,
+    rayNdcY?: number,
+    pointerOverCanvas = false,
   ) => {
     const p = Math.max(0, Math.min(1, progress))
     const morphEase = smoothstep(0.0, 1.0, p)
@@ -2426,12 +2584,65 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     sculptureRoot.position.x = offsetX
     sculptureRoot.position.y = reducedMotion ? 0 : Math.sin(safeElapsed * 0.72) * 0.045
 
+    if (lightBase) {
+      contactShadowMesh.position.set(offsetX + 0.12, THREE.MathUtils.lerp(-1.56, -2.28, morphEase), -0.45)
+      contactShadowMesh.scale.setScalar(THREE.MathUtils.lerp(1.06, 0.88, morphEase))
+      contactMat.opacity = THREE.MathUtils.lerp(0.85, 0.96, morphEase)
+    }
+
     camera.position.set(0, 0.02, zNow)
     camera.lookAt(0, 0, 0)
 
     const maxTilt = THREE.MathUtils.degToRad(5.0)
     sculptureRoot.rotation.y = reducedMotion ? 0 : pointerX * maxTilt + Math.sin(elapsed * 0.22) * 0.022
     sculptureRoot.rotation.x = reducedMotion ? 0 : pointerY * maxTilt + Math.cos(elapsed * 0.18) * 0.016
+
+    // Hover golden rim-light hit detection across open, morphing, and closed ribbons
+    const hDt = Math.min(0.05, Math.max(0.001, elapsed - lastHoverElapsed))
+    lastHoverElapsed = elapsed
+    const hAlpha = 1 - Math.exp(-11 * hDt)
+    let bestHoverBand = -1
+    if (pointerOverCanvas && !reducedMotion && rayNdcX !== undefined && rayNdcY !== undefined) {
+      sculptureRoot.updateMatrixWorld(true)
+      camera.updateMatrixWorld()
+      let bestZ = Infinity
+      for (let k = 0; k < 4; k++) {
+        const t = bandMorphT[k].value
+        const spec = bandSurfaceSpecs[k]
+        const pts = openCenterLines[k]
+        for (let i = 0; i < pts.length; i++) {
+          const uf = i / (pts.length - 1)
+          const uRing = spec.uStart + (spec.uEnd - spec.uStart) * uf
+          _hoverOpenPt.copy(pts[i]).multiplyScalar(sNow)
+          spec.evalPoint(uRing, _hoverClosedPt, _hoverNormTmp)
+          _hoverProj.lerpVectors(_hoverOpenPt, _hoverClosedPt, t)
+          _hoverProj.applyMatrix4(sculptureRoot.matrixWorld)
+          _hoverProj.project(camera)
+          const dSq = (_hoverProj.x - rayNdcX) ** 2 + ((_hoverProj.y - rayNdcY) * (1 / aspect)) ** 2
+          if (dSq < 0.024 && _hoverProj.z < bestZ) {
+            bestZ = _hoverProj.z
+            bestHoverBand = k
+          }
+        }
+        if (t > 0.28) {
+          for (let j = 0; j < 20; j++) {
+            const uArm = (j / 20 + spec.uEnd) % 1
+            spec.evalPoint(uArm, _hoverClosedPt, _hoverNormTmp)
+            _hoverProj.copy(_hoverClosedPt).applyMatrix4(sculptureRoot.matrixWorld).project(camera)
+            const dSq = (_hoverProj.x - rayNdcX) ** 2 + ((_hoverProj.y - rayNdcY) * (1 / aspect)) ** 2
+            if (dSq < 0.022 && _hoverProj.z < bestZ) {
+              bestZ = _hoverProj.z
+              bestHoverBand = k
+            }
+          }
+        }
+      }
+    }
+    for (let k = 0; k < 4; k++) {
+      const targetH = k === bestHoverBand ? 1 : 0
+      bandHover[k].value += (targetH - bandHover[k].value) * hAlpha
+      if (Math.abs(targetH - bandHover[k].value) < 0.002) bandHover[k].value = targetH
+    }
 
     guideArc1.position.set(
       THREE.MathUtils.lerp(0.32, 0, morphEase),

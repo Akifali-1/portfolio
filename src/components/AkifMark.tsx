@@ -1,4 +1,7 @@
 import { AKIF_MARK_PATHS } from './AkifMarkData'
+import { AkifColorReveal } from './AkifColorReveal'
+
+const REVEAL_STROKES = AKIF_MARK_PATHS.map((body, i) => ({ id: String(i), body }))
 
 type AkifMarkProps = {
   uid?: string
@@ -259,6 +262,7 @@ export function AkifMark({
           <path d="M 52 -88 C 56 -76 48 -62 39 -52" fill="none" stroke={cord} strokeWidth="1.35" strokeLinecap="round" strokeOpacity="0.82" />
         </g>
       </svg>
+      <AkifColorReveal strokes={REVEAL_STROKES} enabled={p >= 0.96} theme={theme} uid={uid} />
     </div>
   )
 }

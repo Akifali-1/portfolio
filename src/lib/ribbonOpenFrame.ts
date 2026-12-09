@@ -91,6 +91,8 @@ export type ClosedBandSurfaceSpec = {
   litBlend: { value: number }
   /** Per-band crossfade from open ink drawing (0) to closed motifs texture (1). */
   texMorph: { value: number }
+  /** Per-band hover glow (0 = idle, 1 = golden hover border active). */
+  hoverGlow?: { value: number }
 }
 
 export type PrimaryFaceId = 'top' | 'mid' | 'low' | 'right'
@@ -109,6 +111,7 @@ export type OpenFrameMorphConfig = {
   beadFade: { value: number }
   beadTargetWorld: THREE.Vector3
   dashFade: { value: number }
+  lightMode?: { value: number }
 }
 
 /* ---------------------------------------------------------------------------
@@ -503,6 +506,8 @@ export type OpenFrame = {
   getFaceOpenEdge: (id: PrimaryFaceId, side: 'start' | 'end') => THREE.Vector3[]
   /** Returns local px grid curves for primary faces (used to construct matching inner/edge completion meshes). */
   getFaceGrid: (id: PrimaryFaceId) => OpenFaceGrid
+  /** Returns primary band meshes for raycast hover highlighting. */
+  getPrimaryMeshes?: () => { id: PrimaryFaceId; mesh: THREE.Mesh }[]
   /** Updates visibility / transparency flags from current uniform values (zero buffer rebuilds). */
   syncStates: () => void
   /** Dashed construction arcs and rims switch to a dark ink on light backgrounds. */
@@ -561,6 +566,10 @@ export function createOpenFrame(
   // The paper grain noise in the reference was evaluated in its own centred pixel space; keep that phase.
   const grainOff = `vec2(${(COMP_CX - REF_W / 2).toFixed(2)}, ${(REF_H / 2 - COMP_CY).toFixed(2)})`
 
+  const openLightU = morph.lightMode ?? { value: 0 }
+  const zeroHoverU = { value: 0 }
+  const primaryMeshes: { id: PrimaryFaceId; mesh: THREE.Mesh }[] = []
+
   const secondaryEntries: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; fade: { value: number } }[] = []
   const faceGrids: Partial<Record<PrimaryFaceId, { T: Pt[]; B: Pt[]; z: [number, number] }>> = {}
   const faceLocalGrids: Partial<Record<PrimaryFaceId, OpenFaceGrid>> = {}
@@ -582,6 +591,7 @@ export function createOpenFrame(
     openInkMap: THREE.Texture,
     band: ClosedBandSurfaceSpec,
   ) => {
+    const hoverU = band.hoverGlow ?? zeroHoverU
     const mat = new THREE.MeshStandardMaterial({
       map: band.baseMap,
       normalMap: band.normalMap,
@@ -596,6 +606,8 @@ export function createOpenFrame(
       shader.uniforms.uLitBlend = band.litBlend
       shader.uniforms.uTexMorph = band.texMorph
       shader.uniforms.uInvOpenScale = morph.invOpenScale
+      shader.uniforms.uHoverBand = hoverU
+      shader.uniforms.uLightMode = openLightU
       shader.uniforms.uOpenInkMap = { value: openInkMap }
       shader.uniforms.uClosedMap = { value: band.closedMap }
 
@@ -611,7 +623,10 @@ uniform float uMorphT;
 uniform float uInvOpenScale;
 varying vec3 vOpenCol;
 varying vec2 vOpenUv;
-varying vec2 vGrainP;\n` +
+varying vec2 vGrainP;
+varying float vBandV;
+varying vec3 vHoverN;
+varying vec3 vHoverPos;\n` +
         shader.vertexShader
           .replace(
             '#include <beginnormal_vertex>',
@@ -630,7 +645,10 @@ varying vec2 vGrainP;\n` +
   transformed = cNowP + oNowP + aTargetNorm * arcLift;
   vOpenCol = col;
   vOpenUv = aOpenUv;
-  vGrainP = position.xy + ${grainOff};`,
+  vBandV = uv.y;
+  vGrainP = position.xy + ${grainOff};
+  vHoverN = normalMatrix * objectNormal;
+  vHoverPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`,
           )
 
       shader.fragmentShader =
@@ -638,9 +656,14 @@ varying vec2 vGrainP;\n` +
 uniform sampler2D uClosedMap;
 uniform float uLitBlend;
 uniform float uTexMorph;
+uniform float uHoverBand;
+uniform float uLightMode;
 varying vec3 vOpenCol;
 varying vec2 vOpenUv;
 varying vec2 vGrainP;
+varying float vBandV;
+varying vec3 vHoverN;
+varying vec3 vHoverPos;
 float opHash(vec2 q){return fract(sin(dot(q,vec2(12.9898,78.233)))*43758.5453);}
 float opNoise(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.-2.*f);return mix(mix(opHash(i),opHash(i+vec2(1.0,0.0)),f.x),mix(opHash(i+vec2(0.0,1.0)),opHash(i+vec2(1.0,1.0)),f.x),f.y);}\n` +
         shader.fragmentShader
@@ -662,8 +685,23 @@ float opNoise(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.-2.*f);return mix(mix(
             `#include <colorspace_fragment>
   float opG = (opNoise(vGrainP * 0.8) - 0.5) * 0.07 + (opNoise(vGrainP * 0.13) - 0.5) * 0.05;
   vec4 opBakedInk = texture2D(uOpenInkMap, vOpenUv);
-  vec3 openBakedSrgb = mix(vOpenCol * (1.0 + opG), opBakedInk.rgb, opBakedInk.a * (0.55 + 0.45 * smoothstep(0.04, 0.4, vOpenCol.r)));
-  gl_FragColor.rgb = mix(openBakedSrgb, gl_FragColor.rgb, uLitBlend);`,
+  float opInkAlpha = opBakedInk.a * (0.55 + 0.45 * smoothstep(0.04, 0.4, vOpenCol.r));
+  vec3 opPaperTone = vOpenCol * (1.0 + opG);
+  vec3 opLightPaper = mix(vec3(0.42, 0.30, 0.21), vec3(0.98, 0.90, 0.80), pow(clamp(opPaperTone, 0.0, 1.0), vec3(0.76)));
+  vec3 opBasePaper = mix(opPaperTone, opLightPaper, uLightMode);
+  vec3 openBakedSrgb = mix(opBasePaper, opBakedInk.rgb, opInkAlpha);
+  vec3 litColLight = clamp(max(gl_FragColor.rgb * 1.08 + vec3(0.045, 0.032, 0.020), vec3(0.32, 0.23, 0.16)), 0.0, 1.0);
+  vec3 litOut = mix(gl_FragColor.rgb, litColLight, uLightMode * 0.55);
+  gl_FragColor.rgb = mix(openBakedSrgb, litOut, uLitBlend);
+  if (uHoverBand > 0.002) {
+    float edgeD = min(vBandV, 1.0 - vBandV);
+    float edgeCore = smoothstep(0.068, 0.004, edgeD);
+    float edgeHalo = exp(-edgeD * 10.5) * 0.42;
+    float fres = pow(1.0 - abs(dot(normalize(vHoverN), normalize(-vHoverPos))), 2.3) * 0.55;
+    float hAmt = uHoverBand * mix(1.0, 0.52, uLightMode);
+    vec3 goldRim = mix(vec3(1.0, 0.72, 0.34), vec3(0.95, 0.56, 0.20), uLightMode);
+    gl_FragColor.rgb = clamp(gl_FragColor.rgb * (1.0 + 0.12 * hAmt) + goldRim * hAmt * (edgeCore * 0.88 + edgeHalo + fres * 0.45), 0.0, 1.0);
+  }`,
           )
     }
     mat.customProgramCacheKey = () => `open-primary-${id}`
@@ -701,6 +739,7 @@ uniform float uInvOpenScale;\n` +
     openInkMap: THREE.Texture,
     morphT: { value: number },
     fade: { value: number },
+    hoverUniform: { value: number },
   ) => {
     const m = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
@@ -709,6 +748,8 @@ uniform float uInvOpenScale;\n` +
         uMorphT: morphT,
         uInvOpenScale: morph.invOpenScale,
         uFade: fade,
+        uLightMode: openLightU,
+        uHoverBand: hoverUniform,
       },
       vertexShader: /* glsl */ `
         attribute vec3 col;
@@ -728,6 +769,8 @@ uniform float uInvOpenScale;\n` +
       fragmentShader: /* glsl */ `
         uniform sampler2D map;
         uniform float uFade;
+        uniform float uLightMode;
+        uniform float uHoverBand;
         varying vec3 c;
         varying vec2 u, p;
         float h(vec2 q){return fract(sin(dot(q,vec2(12.9898,78.233)))*43758.5453);}
@@ -736,7 +779,12 @@ uniform float uInvOpenScale;\n` +
           if (uFade < 0.004) discard;
           float g = (n(p*.8)-.5)*.07 + (n(p*.13)-.5)*.05;
           vec4 t = texture2D(map, u);
-          vec3 col = mix(c*(1.+g), t.rgb, t.a*(.55+.45*smoothstep(.04,.4,c.r)));
+          vec3 basePaper = c * (1.0 + g);
+          vec3 lightPaper = mix(vec3(0.42, 0.30, 0.21), vec3(0.98, 0.90, 0.80), pow(clamp(basePaper, 0.0, 1.0), vec3(0.76)));
+          vec3 litPaper = mix(basePaper, lightPaper, uLightMode);
+          vec3 col = mix(litPaper, t.rgb, t.a*(.55+.45*smoothstep(.04,.4,c.r)));
+          float hAmt = uHoverBand * mix(1.0, 0.52, uLightMode);
+          col = clamp(col * (1.0 + 0.10 * hAmt) + vec3(1.0, 0.72, 0.34) * (0.12 * hAmt), 0.0, 1.0);
           gl_FragColor = vec4(col, uFade);
         }`,
     })
@@ -911,6 +959,7 @@ uniform float uInvOpenScale;\n` +
       mesh.castShadow = true
       mesh.receiveShadow = true
       group.add(mesh)
+      primaryMeshes.push({ id: pid, mesh })
     } else {
       const secSpec = SECONDARY_PARENT[f.id]
       const parentBand = morph.bands[secSpec.parent]
@@ -948,7 +997,7 @@ uniform float uInvOpenScale;\n` +
       disposables.push(geo)
 
       const fadeU = morph.secFade[secSpec.bandIdx]
-      const mat = secondaryMat(tex, parentBand.morphT, fadeU)
+      const mat = secondaryMat(tex, parentBand.morphT, fadeU, parentBand.hoverGlow ?? zeroHoverU)
       const mesh = new THREE.Mesh(geo, mat)
       group.add(mesh)
       secondaryEntries.push({ mesh, mat, fade: fadeU })
@@ -1377,6 +1426,7 @@ uniform float uInvOpenScale;\n` +
   disposables.push(beadGeo, beadMat, holeGeo, holeMat)
 
   const setLightMode = (light: boolean) => {
+    openLightU.value = light ? 1 : 0
     dashMat.uniforms.uTint.value.set(light ? 0x101c35 : 0xc4baaa)
     dashMat.uniforms.uUseTint.value = 1
   }
@@ -1424,6 +1474,9 @@ uniform float uInvOpenScale;\n` +
     },
     getFaceGrid(id: PrimaryFaceId) {
       return faceLocalGrids[id]!
+    },
+    getPrimaryMeshes() {
+      return primaryMeshes
     },
     syncStates,
     setLightMode,

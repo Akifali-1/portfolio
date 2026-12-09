@@ -8,9 +8,29 @@ export type ColorRevealOptions = {
   follow?: number // 0..1, how quickly the lens catches up with the mouse
 }
 
+let lastMouseX = -9999
+let lastMouseY = -9999
+let mouseTrackingBound = false
+
+function ensureGlobalPointerTracking() {
+  if (mouseTrackingBound || typeof window === 'undefined') return
+  mouseTrackingBound = true
+  window.addEventListener(
+    'pointermove',
+    (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return
+      lastMouseX = e.clientX
+      lastMouseY = e.clientY
+    },
+    { passive: true },
+  )
+}
+
+ensureGlobalPointerTracking()
+
 export function createColorReveal(host: HTMLElement, layer: HTMLElement, opts: ColorRevealOptions = {}): () => void {
-  const R = opts.radius ?? 118
-  const follow = opts.follow ?? 0.2
+  const R = opts.radius ?? 145
+  const follow = opts.follow ?? 0.22
   let tx = -9999
   let ty = -9999
   let x = -9999
@@ -38,28 +58,46 @@ export function createColorReveal(host: HTMLElement, layer: HTMLElement, opts: C
     if (!raf) raf = requestAnimationFrame(frame)
   }
 
-  const onMove = (e: PointerEvent) => {
-    if (e.pointerType !== 'mouse') return
+  const updateFromClient = (clientX: number, clientY: number, snap: boolean) => {
     const b = host.getBoundingClientRect()
-    const lx = e.clientX - b.left
-    const ly = e.clientY - b.top
-    const inside = lx >= 0 && ly >= 0 && lx <= b.width && ly <= b.height
+    const scaleX = b.width > 1 && host.offsetWidth > 1 ? host.offsetWidth / b.width : 1
+    const scaleY = b.height > 1 && host.offsetHeight > 1 ? host.offsetHeight / b.height : 1
+    const lx = (clientX - b.left) * scaleX
+    const ly = (clientY - b.top) * scaleY
+    const inside = lx >= -24 && ly >= -24 && lx <= (host.offsetWidth || b.width) + 24 && ly <= (host.offsetHeight || b.height) + 24
     if (inside) {
-      if (x < -9000) {
+      if (snap || x < -9000) {
         x = lx
         y = ly
       }
       tx = lx
       ty = ly
-      tr = R
+      tr = R * scaleX
+      if (snap) {
+        r = tr
+        apply()
+        return
+      }
     } else {
       tr = 0
+      if (snap) return
     }
     kick()
+  }
+
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse') return
+    lastMouseX = e.clientX
+    lastMouseY = e.clientY
+    updateFromClient(e.clientX, e.clientY, false)
   }
   const onLeave = () => {
     tr = 0
     kick()
+  }
+
+  if (lastMouseX > -9000) {
+    updateFromClient(lastMouseX, lastMouseY, true)
   }
 
   window.addEventListener('pointermove', onMove, { passive: true })

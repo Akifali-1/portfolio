@@ -93,7 +93,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 /* research artifacts */
 
-@keyframes boot-in { from { opacity: 0; } to { opacity: 1; } } @keyframes boot-out { to { opacity: 0; visibility: hidden; } } @keyframes equalize { to { transform: scaleY(.45); opacity: .5; } } @keyframes scroll-line { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(300%); } } @keyframes node-pulse { 0%, 100% { transform: scale(.8); opacity: .4; } 50% { transform: scale(1.2); opacity: .9; } } @keyframes bars { to { transform: scaleY(.55); opacity: .55; } } @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } } @keyframes panel-in { from { opacity: 0; transform: translateY(20px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes boot-in { from { opacity: 0; } to { opacity: 1; } } @keyframes boot-out { to { opacity: 0; visibility: hidden; } } @keyframes equalize { to { transform: scaleY(.45); opacity: .5; } } @keyframes scroll-line { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(300%); } } @keyframes scroll-dot { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6px); } } @keyframes node-pulse { 0%, 100% { transform: scale(.8); opacity: .4; } 50% { transform: scale(1.2); opacity: .9; } } @keyframes bars { to { transform: scaleY(.55); opacity: .55; } } @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } } @keyframes panel-in { from { opacity: 0; transform: translateY(20px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
 @media (max-width: 850px) {
   .desktop-nav, .command-trigger-label { display: none; }.command-trigger { padding: 8px; }.mobile-menu { display: block; }
