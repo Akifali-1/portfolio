@@ -1,4 +1,22 @@
 import * as THREE from 'three'
+import {
+  createOpenFrame,
+  evalClosedBandSurface,
+  COMP_CX,
+  COMP_CY,
+  COMP_W,
+  COMP,
+  OPEN_CROSSES,
+  OPEN_BEAD,
+  OPEN_FACE_NU,
+  OPEN_FACE_NV,
+  type ClosedBandSurfaceSpec,
+  type OpenFaceGrid,
+  type PrimaryFaceId,
+} from './ribbonOpenFrame'
+
+/** Fraction of the canvas width the open frame fills. */
+const OPEN_FIT = 0.9
 
 export type OrbitalSculptureOptions = {
   canvas?: HTMLCanvasElement
@@ -22,11 +40,27 @@ export type OrbitalSculptureHandle = {
   dispose: () => void
 }
 
-const SEG_U = 180
-const SEG_V = 10
-const WIDTH = 1.02
-const THICKNESS = 0.034
+const WIDTH = 0.90
+const THICKNESS = 0.032
 const R0 = 2.04
+
+const BAND_FACES: readonly PrimaryFaceId[] = ['top', 'mid', 'low', 'right']
+/** Ring u intervals onto which each primary open face lands so ink motifs match in place. */
+const BAND_OPEN_RANGES: readonly [number, number][] = [
+  [0.138, 0.491], // Band 0: top -> neural (@0.30) + mountain (@0.385)
+  [0.02, 0.42],   // Band 1: mid -> terminal (@0.17) + shield (@0.255)
+  [0.30, 0.76],   // Band 2: low -> waveform (@0.499) + gaussian dome (@0.58)
+  [0.26, 0.64],   // Band 3: right -> peak (@0.393) + bar chart (@0.48) + cubes (@0.608)
+]
+const BAND_STAGGER = [0.0, 0.05, 0.1, 0.15]
+
+const ARM_SEG_U = 44
+const ARM_SEG_V = 13
+const COMP_STEP_U = 2
+const COMP_STEP_V = 2
+const THREAD_SEG_U = 180
+const THREAD_RADIAL = 10
+const THREAD_RADIUS = 0.025
 
 const smoothstep = (edge0: number, edge1: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
@@ -139,10 +173,10 @@ const CLOSED_PHASES = [
   findClosedThetaForScreenTarget(0, -1.22, 0.86) - 0.30 * Math.PI * 2,
   // Band 1: Terminal at u=0.17 -> (-1.04, 0.08); Shield below at ~(-0.78, -0.96); u=0/1 seam hidden in back!
   findClosedThetaForScreenTarget(1, -1.04, 0.08) - 0.17 * Math.PI * 2,
-  // Band 2: Gaussian Dome at u=0.55 -> (0.86, -1.08) in CLOSED
-  findClosedThetaForScreenTarget(2, 0.86, -1.08) - 0.55 * Math.PI * 2,
-  // Band 3: Bar Chart at u=0.46 -> (0.86, 1.18) in CLOSED
-  findClosedThetaForScreenTarget(3, 0.86, 1.18) - 0.46 * Math.PI * 2,
+  // Band 2: Gaussian Dome at u=0.58 -> (0.86, -1.08) in CLOSED
+  findClosedThetaForScreenTarget(2, 0.86, -1.08) - 0.58 * Math.PI * 2,
+  // Band 3: Bar Chart at u=0.48 -> (0.86, 1.18) in CLOSED
+  findClosedThetaForScreenTarget(3, 0.86, 1.18) - 0.48 * Math.PI * 2,
 ]
 
 function evalClosedBand(k: number, u: number, outPos: THREE.Vector3, outNorm: THREE.Vector3) {
@@ -206,112 +240,6 @@ function computeClosedUprightAngle(k: number, u: number): number {
 }
 
 /* ============================================================================
- * 01 / OPEN — Sculptural Unfolded 3D Ribbon Curves matching Reference Image 1
- * Every tucked end is hidden strictly behind the overlapping ribbon in front!
- * ============================================================================ */
-const OPEN_CURVES = [
-  // Band 0 — Upper-left arch (Neural u=0.30, small Mountain u0Mtn), soft sculpted bottom-left curl, tucks behind Band 1
-  new THREE.CatmullRomCurve3(
-    [
-      new THREE.Vector3(-3.72, -0.62, 0.28),
-      new THREE.Vector3(-3.84, 0.14, 0.78),
-      new THREE.Vector3(-2.74, 0.78, 1.18),
-      new THREE.Vector3(-1.38, 0.88, 0.86),
-      new THREE.Vector3(-0.14, 0.44, 0.08),
-      new THREE.Vector3(0.56, -0.08, -0.78),
-      new THREE.Vector3(1.02, -0.42, -1.25),
-    ],
-    false,
-    'centripetal',
-  ),
-  // Band 1 — Center-front dominant S-wave (Hero Mountain u=0.49); left tail loops horizontally behind Band 0 so Terminal & Shield hide cleanly!
-  new THREE.CatmullRomCurve3(
-    [
-      new THREE.Vector3(-0.62, 0.66, -0.82),
-      new THREE.Vector3(-1.42, 0.38, -0.22),
-      new THREE.Vector3(-1.58, 0.24, 0.62),
-      new THREE.Vector3(-0.92, 0.58, 1.38),
-      new THREE.Vector3(0.16, 0.38, 1.72),
-      new THREE.Vector3(1.14, -0.28, 0.88),
-      new THREE.Vector3(2.04, -0.44, -0.34),
-      new THREE.Vector3(2.56, -0.24, -0.86),
-    ],
-    false,
-    'centripetal',
-  ),
-  // Band 2 — Lower-center sweeping belly (Gaussian Dome u=0.55 centered at bottom); starts strictly behind Band 1 crest!
-  new THREE.CatmullRomCurve3(
-    [
-      new THREE.Vector3(-1.52, 0.28, -0.42),
-      new THREE.Vector3(-0.55, -0.28, 0.02),
-      new THREE.Vector3(0.32, -1.04, 1.08),
-      new THREE.Vector3(1.38, -1.16, 1.14),
-      new THREE.Vector3(2.38, -0.62, 0.24),
-      new THREE.Vector3(2.96, -0.18, -0.76),
-    ],
-    false,
-    'centripetal',
-  ),
-  // Band 3 — Right C-loop: left tail tucks u<=0.40 under Band 1, Bar Chart u=0.46 horizontal front, smooth C-loop up-left
-  new THREE.CatmullRomCurve3(
-    [
-      new THREE.Vector3(-0.52, 0.24, -0.88),
-      new THREE.Vector3(0.88, -0.22, -0.42),
-      new THREE.Vector3(2.22, -0.34, 1.14),
-      new THREE.Vector3(3.48, -0.20, 1.30),
-      new THREE.Vector3(4.18, 0.50, 0.84),
-      new THREE.Vector3(4.12, 1.28, 0.44),
-      new THREE.Vector3(3.38, 1.76, 0.26),
-    ],
-    false,
-    'centripetal',
-  ),
-]
-
-function getOpenNormalHint(k: number, u: number, _p: THREE.Vector3) {
-  const n = new THREE.Vector3()
-  if (k === 0) {
-    const curlLeft = 1.0 - smoothstep(0.0, 0.28, u)
-    n.set(-0.30 * curlLeft, 0.72 * (1 - curlLeft * 0.55) - 0.15 * curlLeft, 0.72).normalize()
-  } else if (k === 1) {
-    const curlLeft = 1.0 - smoothstep(0.0, 0.22, u)
-    n.set(-0.22 * curlLeft, 0.48 - 0.12 * curlLeft, 0.88 * (1 - curlLeft * 0.45)).normalize()
-  } else if (k === 2) {
-    const rightCurl = smoothstep(0.72, 1.0, u)
-    n.set(0.28 * rightCurl, 0.44 - 0.25 * rightCurl, 0.90 * (1 - rightCurl * 0.42)).normalize()
-  } else {
-    // Keep front-facing normal smooth across the upper C-loop so no pinch/twist forms
-    const loopT = smoothstep(0.50, 0.98, u)
-    const frontHint = new THREE.Vector3(0.04, 0.36, 0.93).normalize()
-    const curlOut = new THREE.Vector3(-0.18, 0.34, 0.92).normalize()
-    n.lerpVectors(frontHint, curlOut, loopT).normalize()
-  }
-  return n
-}
-
-const OPEN_SAMPLES = OPEN_CURVES.map((curve, k) => {
-  const pts: THREE.Vector3[] = []
-  const norms: THREE.Vector3[] = []
-  for (let i = 0; i <= SEG_U; i++) {
-    const u = i / SEG_U
-    const p = curve.getPointAt(u)
-    const t = curve.getTangentAt(u).normalize()
-    const hint = getOpenNormalHint(k, u, p)
-    const n = hint.addScaledVector(t, -hint.dot(t))
-    if (n.lengthSq() < 1e-5) n.set(0, 0, 1)
-    n.normalize()
-    pts.push(p)
-    norms.push(n)
-  }
-  for (let pass = 0; pass < 3; pass++) {
-    for (let i = 1; i < SEG_U; i++) {
-      norms[i].add(norms[i - 1]).add(norms[i + 1]).normalize()
-    }
-  }
-  return { pts, norms }
-})
-
-/* ============================================================================
  * Parchment Canvas & Technical Ink Motifs
  * ============================================================================ */
 function createParchmentCanvas(seed: number, texW: number, texH: number, isInner = false) {
@@ -326,13 +254,13 @@ function createParchmentCanvas(seed: number, texW: number, texH: number, isInner
 
   const baseGrad = ctx.createLinearGradient(0, 0, cw, ch)
   if (isInner) {
-    baseGrad.addColorStop(0.0, '#A8754A')
-    baseGrad.addColorStop(0.5, '#99673E')
-    baseGrad.addColorStop(1.0, '#855631')
+    baseGrad.addColorStop(0.0, '#94582C')
+    baseGrad.addColorStop(0.5, '#7C4624')
+    baseGrad.addColorStop(1.0, '#5E3216')
   } else {
-    baseGrad.addColorStop(0.0, '#ECCB9E')
-    baseGrad.addColorStop(0.5, '#E4BE8E')
-    baseGrad.addColorStop(1.0, '#D7AD7D')
+    baseGrad.addColorStop(0.0, '#F6D2A3')
+    baseGrad.addColorStop(0.5, '#EDC18D')
+    baseGrad.addColorStop(1.0, '#DFAA76')
   }
   ctx.fillStyle = baseGrad
   ctx.fillRect(0, 0, cw, ch)
@@ -363,23 +291,23 @@ function createParchmentCanvas(seed: number, texW: number, texH: number, isInner
     ctx.fillRect(x, y, s, s)
   }
 
-  const marginH = ch * 0.14
+  const marginH = ch * 0.16
   const topBurn = ctx.createLinearGradient(0, 0, 0, marginH)
-  topBurn.addColorStop(0, 'rgba(98, 56, 24, 0.24)')
-  topBurn.addColorStop(1, 'rgba(98, 56, 24, 0)')
+  topBurn.addColorStop(0, 'rgba(72, 38, 14, 0.32)')
+  topBurn.addColorStop(1, 'rgba(72, 38, 14, 0)')
   ctx.fillStyle = topBurn
   ctx.fillRect(0, 0, cw, marginH)
 
   const botBurn = ctx.createLinearGradient(0, ch, 0, ch - marginH)
-  botBurn.addColorStop(0, 'rgba(98, 56, 24, 0.26)')
-  botBurn.addColorStop(1, 'rgba(98, 56, 24, 0)')
+  botBurn.addColorStop(0, 'rgba(72, 38, 14, 0.34)')
+  botBurn.addColorStop(1, 'rgba(72, 38, 14, 0)')
   ctx.fillStyle = botBurn
   ctx.fillRect(0, ch - marginH, cw, marginH)
 
-  const gridAlpha = isInner ? 0.045 : 0.075
+  const gridAlpha = isInner ? 0.06 : 0.175
   const padY = isInner ? 14 : 26
-  ctx.strokeStyle = `rgba(46, 28, 14, ${gridAlpha})`
-  ctx.lineWidth = isInner ? 0.8 : 1.0
+  ctx.strokeStyle = `rgba(42, 24, 11, ${gridAlpha})`
+  ctx.lineWidth = isInner ? 0.8 : 1.15
   ctx.beginPath()
   ctx.moveTo(0, padY)
   ctx.lineTo(cw, padY)
@@ -387,13 +315,15 @@ function createParchmentCanvas(seed: number, texW: number, texH: number, isInner
   ctx.lineTo(cw, ch - padY)
   ctx.stroke()
 
-  ctx.strokeStyle = `rgba(46, 28, 14, ${gridAlpha * 0.55})`
+  ctx.strokeStyle = `rgba(42, 24, 11, ${gridAlpha * 0.72})`
+  ctx.lineWidth = isInner ? 0.6 : 0.9
   ctx.beginPath()
-  for (let y = padY + (ch - padY * 2) / 4; y < ch - padY - 2; y += (ch - padY * 2) / 4) {
+  const rowStep = (ch - padY * 2) / 5
+  for (let y = padY + rowStep; y < ch - padY - 2; y += rowStep) {
     ctx.moveTo(0, y)
     ctx.lineTo(cw, y)
   }
-  const stepX = isInner ? 64 : 96
+  const stepX = isInner ? 56 : 72
   for (let x = 0; x < cw; x += stepX) {
     ctx.moveTo(x, padY)
     ctx.lineTo(x, ch - padY)
@@ -401,10 +331,16 @@ function createParchmentCanvas(seed: number, texW: number, texH: number, isInner
   ctx.stroke()
 
   if (!isInner) {
-    ctx.strokeStyle = 'rgba(38, 22, 10, 0.22)'
+    ctx.fillStyle = 'rgba(34, 19, 8, 0.34)'
+    for (let x = 0; x < cw; x += stepX) {
+      for (let y = padY + rowStep; y < ch - padY - 2; y += rowStep) {
+        ctx.fillRect(x - 1.5, y - 1.5, 3, 3)
+      }
+    }
+    ctx.strokeStyle = 'rgba(38, 22, 10, 0.28)'
     ctx.lineWidth = 1.0
-    for (let x = 0; x < cw; x += 48) {
-      const tick = x % 192 === 0 ? 11 : 5
+    for (let x = 0; x < cw; x += 36) {
+      const tick = x % 144 === 0 ? 12 : 6
       ctx.beginPath()
       ctx.moveTo(x, padY)
       ctx.lineTo(x, padY + tick)
@@ -502,14 +438,14 @@ function createSubtlePaperMaps(seed: number, maxAnisotropy: number) {
   return { normalMap, roughnessMap }
 }
 
-const INK = '#1A110B'
-const INK_MID = '#322014'
-const INK_FAINT = 'rgba(26, 17, 11, 0.28)'
-const RED_INK = '#CC2419'
+const INK = '#261408'
+const INK_MID = '#3C2312'
+const INK_FAINT = 'rgba(38, 20, 8, 0.28)'
+const RED_INK = '#E21620'
 
 function motifNeuralNetwork(ctx: CanvasRenderingContext2D) {
-  const rOut = 0.36
-  const rIn = 0.16
+  const rOut = 0.43
+  const rIn = 0.19
   const outer: [number, number][] = []
   const inner: [number, number][] = []
 
@@ -569,10 +505,10 @@ function motifNeuralNetwork(ctx: CanvasRenderingContext2D) {
     }
   })
 
-  inner.forEach((p, idx) => {
+  inner.forEach((p) => {
     ctx.beginPath()
     ctx.arc(p[0], p[1], 0.025, 0, Math.PI * 2)
-    ctx.fillStyle = idx === 0 ? RED_INK : '#E4BE8E'
+    ctx.fillStyle = '#E4BE8E'
     ctx.fill()
     ctx.strokeStyle = INK
     ctx.lineWidth = 0.007
@@ -580,8 +516,10 @@ function motifNeuralNetwork(ctx: CanvasRenderingContext2D) {
   })
 }
 
-function motifWireframeMountain(ctx: CanvasRenderingContext2D, scaleX = 1.0) {
-  const cols = 26
+function motifWireframeMountain(ctx: CanvasRenderingContext2D, scaleX = 1.0, faint = false) {
+  ctx.save()
+  if (faint) ctx.globalAlpha = 0.34
+  const cols = 30
   const rows = 20
   const pts: [number, number][][] = []
 
@@ -590,17 +528,20 @@ function motifWireframeMountain(ctx: CanvasRenderingContext2D, scaleX = 1.0) {
     const v = (r / rows) * 2 - 1
     for (let c = 0; c <= cols; c++) {
       const u = (c / cols) * 2 - 1
-      const d1 = (u + 0.1) ** 2 * 4.0 + (v + 0.04) ** 2 * 4.4
-      const d2 = (u - 0.36) ** 2 * 6.8 + (v - 0.12) ** 2 * 6.2
-      const z = Math.exp(-d1) * 1.0 + Math.exp(-d2) * 0.54
-      const px = (u * 0.56 - v * 0.13) * scaleX
-      const py = 0.21 + v * 0.17 - z * 0.54
+      // Asymmetric 3-ridge jagged mountain silhouette matching Reference (tall left-center peak + stepped right shoulders!)
+      const dMain = (u + 0.14) ** 2 * 5.2 + (v + 0.05) ** 2 * 4.8
+      const dMid = (u - 0.26) ** 2 * 8.5 + (v - 0.08) ** 2 * 6.5
+      const dRight = (u - 0.54) ** 2 * 11.0 + (v - 0.14) ** 2 * 7.2
+      const z = Math.exp(-dMain) * 1.0 + Math.exp(-dMid) * 0.56 + Math.exp(-dRight) * 0.34
+      const hScale = faint ? 0.36 : 0.50
+      const px = (u * 0.62 - v * 0.13) * scaleX
+      const py = 0.22 + v * 0.16 - z * hScale
       rowPts.push([px, py])
     }
     pts.push(rowPts)
   }
 
-  ctx.lineWidth = 0.0046
+  ctx.lineWidth = faint ? 0.0040 : 0.0052
   for (let r = 0; r <= rows; r++) {
     ctx.strokeStyle = r % 2 === 0 ? INK : INK_MID
     ctx.beginPath()
@@ -621,13 +562,14 @@ function motifWireframeMountain(ctx: CanvasRenderingContext2D, scaleX = 1.0) {
     }
     ctx.stroke()
   }
+  ctx.restore()
 }
 
 function motifBarChart(ctx: CanvasRenderingContext2D) {
   ctx.save()
-  ctx.translate(-0.36, 0.22)
-  const cw = 0.72
-  const ch = 0.44
+  ctx.translate(-0.48, 0.24)
+  const cw = 0.96
+  const ch = 0.52
 
   ctx.strokeStyle = INK
   ctx.lineWidth = 0.0085
@@ -646,17 +588,17 @@ function motifBarChart(ctx: CanvasRenderingContext2D) {
     ctx.stroke()
   }
 
-  const vals = [0.24, 0.46, 0.35, 0.72, 0.96, 0.82, 0.58, 0.4]
+  const vals = [0.20, 0.36, 0.30, 0.54, 0.44, 0.68, 0.88, 0.96]
   const gap = 0.022
   const bw = (cw - gap * (vals.length + 1)) / vals.length
 
   vals.forEach((v, i) => {
     const bx = gap + i * (bw + gap)
     const bh = v * ch
-    ctx.fillStyle = i === 4 ? 'rgba(26, 17, 11, 0.92)' : 'rgba(26, 17, 11, 0.16)'
+    ctx.fillStyle = i === 6 ? 'rgba(26, 17, 11, 0.84)' : 'rgba(26, 17, 11, 0.16)'
     ctx.fillRect(bx, -bh, bw, bh)
 
-    if (i !== 4) {
+    if (i !== 6) {
       ctx.save()
       ctx.beginPath()
       ctx.rect(bx, -bh, bw, bh)
@@ -806,14 +748,14 @@ function motifGaussianDome(ctx: CanvasRenderingContext2D) {
     for (let c = 0; c <= cols; c++) {
       const u = (c / cols) * 2 - 1
       const bell = Math.exp(-(u * u * 3.0 + v * v * 3.0))
-      const px = u * 0.52 - v * 0.14
-      const py = 0.21 + v * 0.16 - bell * 0.48
+      const px = u * 0.86 - v * 0.14
+      const py = 0.20 + v * 0.14 - bell * 0.38
       rowPts.push([px, py])
     }
     pts.push(rowPts)
   }
 
-  ctx.lineWidth = 0.0046
+  ctx.lineWidth = 0.0052
   for (let r = 0; r <= rows; r++) {
     ctx.strokeStyle = r % 2 === 0 ? INK : INK_MID
     ctx.beginPath()
@@ -903,121 +845,539 @@ function motifSecurityShield(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(-0.01, lh * 0.24, 0.02, 0.06)
 }
 
-function createThickRibbonGeometry() {
-  const cols = SEG_U + 1
-  const rows = SEG_V + 1
-  const faceVerts = cols * rows
-  const rimVerts = cols * 2
-  const capVerts = rows * 2
-  const totalVerts = faceVerts * 2 + rimVerts * 2 + capVerts * 2
+const BAND_RING_EVAL_GLSL = /* glsl */ `
+uniform vec3 uRingU;
+uniform vec3 uRingV;
+uniform float uRingPhase;
+uniform float uRingR0;
+uniform float uBandWidth;
+uniform float uBandThickness;
+uniform vec4 uRingBumps[8];
 
-  const positions = new Float32Array(totalVerts * 3)
-  const normals = new Float32Array(totalVerts * 3)
-  const uvs = new Float32Array(totalVerts * 2)
-
-  const backOffset = faceVerts
-  const topRimOffset = faceVerts * 2
-  const botRimOffset = topRimOffset + rimVerts
-  const startCapOffset = botRimOffset + rimVerts
-  const endCapOffset = startCapOffset + capVerts
-
-  for (let i = 0; i < cols; i++) {
-    const u = i / SEG_U
-    for (let j = 0; j < rows; j++) {
-      const v = j / SEG_V
-      const idxF = i * rows + j
-      const idxB = backOffset + idxF
-      uvs[idxF * 2] = u
-      uvs[idxF * 2 + 1] = v
-      uvs[idxB * 2] = u
-      uvs[idxB * 2 + 1] = v
+vec3 evalClosedRingPoint(float u, out vec3 outRadN) {
+  float theta = u * 6.28318530718 + uRingPhase;
+  vec3 radN = normalize(cos(theta) * uRingU + sin(theta) * uRingV);
+  float r = uRingR0;
+  for (int bi = 0; bi < 8; bi++) {
+    if (uRingBumps[bi].z > 0.5) {
+      float diff = mod(theta - uRingBumps[bi].x + 3.14159265359, 6.28318530718) - 3.14159265359;
+      r += uRingBumps[bi].y * exp(-(diff * diff) / 0.34);
     }
-    const tr0 = topRimOffset + i * 2
-    const br0 = botRimOffset + i * 2
-    uvs[tr0 * 2] = u
-    uvs[tr0 * 2 + 1] = 0
-    uvs[(tr0 + 1) * 2] = u
-    uvs[(tr0 + 1) * 2 + 1] = 1
-    uvs[br0 * 2] = u
-    uvs[br0 * 2 + 1] = 0
-    uvs[(br0 + 1) * 2] = u
-    uvs[(br0 + 1) * 2 + 1] = 1
+  }
+  outRadN = radN;
+  return radN * r;
+}
+
+void evalClosedRingBasis(
+  float u,
+  out vec3 outCenter,
+  out vec3 outTan,
+  out vec3 outBin,
+  out vec3 outNorm
+) {
+  float eps = 0.002;
+  vec3 rn0;
+  vec3 rn1;
+  vec3 rnC;
+  vec3 p0 = evalClosedRingPoint(u - eps, rn0);
+  vec3 p1 = evalClosedRingPoint(u + eps, rn1);
+  vec3 pC = evalClosedRingPoint(u, rnC);
+  outCenter = pC;
+  outTan = normalize(p1 - p0);
+  outBin = cross(rnC, outTan);
+  if (dot(outBin, outBin) < 1e-6) outBin = vec3(0.0, 1.0, 0.0);
+  outBin = normalize(outBin);
+  outNorm = normalize(cross(outTan, outBin));
+}
+`
+
+function makeRingBumpsUniform(bandIndex: number): THREE.Vector4[] {
+  const bumps = RING_BUMPS[bandIndex]
+  const out: THREE.Vector4[] = []
+  for (let i = 0; i < 8; i++) {
+    if (i < bumps.length) {
+      out.push(new THREE.Vector4(bumps[i].angle, bumps[i].delta, 1, 0))
+    } else {
+      out.push(new THREE.Vector4(0, 0, 0, 0))
+    }
+  }
+  return out
+}
+
+function createPrimaryCompletionGeometry(band: ClosedBandSurfaceSpec, grid: OpenFaceGrid) {
+  const nu = OPEN_FACE_NU / COMP_STEP_U
+  const nv = OPEN_FACE_NV / COMP_STEP_V
+  const pos: number[] = []
+  const norms: number[] = []
+  const uvs: number[] = []
+  const openCenter: number[] = []
+  const targetWorld: number[] = []
+  const targetCenterWorld: number[] = []
+  const targetNorm: number[] = []
+  const openNorm: number[] = []
+  const arcAmp: number[] = []
+  const arcNormal: number[] = []
+
+  const _tp = new THREE.Vector3()
+  const _tc = new THREE.Vector3()
+  const _tn = new THREE.Vector3()
+  const _tcn = new THREE.Vector3()
+  const _tVec = new THREE.Vector3()
+  const _bVec = new THREE.Vector3()
+
+  const pushVertex = (
+    io: number,
+    ox: number,
+    oy: number,
+    oz: number,
+    nxOpen: number,
+    nyOpen: number,
+    nzOpen: number,
+    uRing: number,
+    bFrac: number,
+    thickFrac: number,
+    nSign: number,
+    bSign: number,
+    lift: number,
+    uUv: number,
+    vUv: number,
+  ) => {
+    const uOpen = io / OPEN_FACE_NU
+    const cxOpen = (grid.T[io][0] + grid.B[io][0]) * 0.5
+    const cyOpen = (grid.T[io][1] + grid.B[io][1]) * 0.5
+    const czOpen = grid.z[0] + (grid.z[1] - grid.z[0]) * uOpen
+
+    pos.push(ox, oy, oz)
+    norms.push(0, 0, nSign < 0 ? -1 : 1)
+    openNorm.push(nxOpen, nyOpen, nzOpen)
+    openCenter.push(cxOpen, cyOpen, czOpen)
+    arcAmp.push(lift)
+    uvs.push(uUv, vUv)
+
+    evalClosedBandSurface(band, uRing, 0, 0, _tc, _tcn)
+    evalClosedBandSurface(band, uRing, bFrac, thickFrac, _tp, _tn, _tVec, _bVec)
+    targetWorld.push(_tp.x, _tp.y, _tp.z)
+    targetCenterWorld.push(_tc.x, _tc.y, _tc.z)
+    arcNormal.push(_tn.x, _tn.y, _tn.z)
+    if (nSign !== 0) {
+      targetNorm.push(_tn.x * nSign, _tn.y * nSign, _tn.z * nSign)
+    } else {
+      targetNorm.push(_bVec.x * bSign, _bVec.y * bSign, _bVec.z * bSign)
+    }
   }
 
-  for (let j = 0; j < rows; j++) {
-    const v = j / SEG_V
-    const sc0 = startCapOffset + j * 2
-    const ec0 = endCapOffset + j * 2
-    uvs[sc0 * 2] = 0
-    uvs[sc0 * 2 + 1] = v
-    uvs[(sc0 + 1) * 2] = 1
-    uvs[(sc0 + 1) * 2 + 1] = v
-    uvs[ec0 * 2] = 0
-    uvs[ec0 * 2 + 1] = v
-    uvs[(ec0 + 1) * 2] = 1
-    uvs[(ec0 + 1) * 2 + 1] = v
+  // Group 0: inner surface across [uStart, uEnd]
+  const innerStartVert = 0
+  for (let i = 0; i <= nu; i++) {
+    const io = i * COMP_STEP_U
+    const uOpen = io / OPEN_FACE_NU
+    const uRing = band.uStart + (band.uEnd - band.uStart) * uOpen
+    const lift = 0.18 * Math.sin(uOpen * Math.PI) ** 2
+    for (let j = 0; j <= nv; j++) {
+      const jo = j * COMP_STEP_V
+      const vOpen = jo / OPEN_FACE_NV
+      const ox = grid.T[io][0] + (grid.B[io][0] - grid.T[io][0]) * vOpen
+      const oy = grid.T[io][1] + (grid.B[io][1] - grid.T[io][1]) * vOpen
+      const oz = grid.z[0] + (grid.z[1] - grid.z[0]) * uOpen + Math.sin(Math.PI * vOpen) * Math.sin(Math.PI * uOpen) * 8 - 0.5
+      pushVertex(io, ox, oy, oz, 0, 0, -1, uRing, 0.5 - vOpen, -0.5, -1, 0, lift, uRing, 1 - vOpen)
+    }
   }
 
-  const frontIndices: number[] = []
-  const backIndices: number[] = []
+  const innerIndices: number[] = []
+  for (let i = 0; i < nu; i++) {
+    for (let j = 0; j < nv; j++) {
+      const a = innerStartVert + i * (nv + 1) + j
+      const b = a + nv + 1
+      // -N = (+T) x (-B)
+      innerIndices.push(a, b, a + 1, b, b + 1, a + 1)
+    }
+  }
+
+  // Group 1: top & bottom thick rims connecting open/closed outer edges to inner edges
+  const topRimStart = pos.length / 3
+  for (let i = 0; i <= nu; i++) {
+    const io = i * COMP_STEP_U
+    const uOpen = io / OPEN_FACE_NU
+    const uRing = band.uStart + (band.uEnd - band.uStart) * uOpen
+    const lift = 0.18 * Math.sin(uOpen * Math.PI) ** 2
+    const ox = grid.T[io][0]
+    const oy = grid.T[io][1]
+    const oz = grid.z[0] + (grid.z[1] - grid.z[0]) * uOpen
+    pushVertex(io, ox, oy, oz, 0, 1, 0, uRing, 0.5, 0.5, 0, 1, lift, uRing, 0)
+    pushVertex(io, ox, oy, oz - 0.5, 0, 1, 0, uRing, 0.5, -0.5, 0, 1, lift, uRing, 1)
+  }
+
+  const botRimStart = pos.length / 3
+  for (let i = 0; i <= nu; i++) {
+    const io = i * COMP_STEP_U
+    const uOpen = io / OPEN_FACE_NU
+    const uRing = band.uStart + (band.uEnd - band.uStart) * uOpen
+    const lift = 0.18 * Math.sin(uOpen * Math.PI) ** 2
+    const ox = grid.B[io][0]
+    const oy = grid.B[io][1]
+    const oz = grid.z[0] + (grid.z[1] - grid.z[0]) * uOpen
+    pushVertex(io, ox, oy, oz, 0, -1, 0, uRing, -0.5, 0.5, 0, -1, lift, uRing, 0)
+    pushVertex(io, ox, oy, oz - 0.5, 0, -1, 0, uRing, -0.5, -0.5, 0, -1, lift, uRing, 1)
+  }
+
   const edgeIndices: number[] = []
-
-  for (let i = 0; i < SEG_U; i++) {
-    for (let j = 0; j < SEG_V; j++) {
-      const a = i * rows + j
-      const b = (i + 1) * rows + j
-      const c = (i + 1) * rows + (j + 1)
-      const d = i * rows + (j + 1)
-      frontIndices.push(a, b, d, b, c, d)
-    }
-  }
-
-  for (let i = 0; i < SEG_U; i++) {
-    for (let j = 0; j < SEG_V; j++) {
-      const a = backOffset + i * rows + j
-      const b = backOffset + (i + 1) * rows + j
-      const c = backOffset + (i + 1) * rows + (j + 1)
-      const d = backOffset + i * rows + (j + 1)
-      backIndices.push(a, d, b, b, d, c)
-    }
-  }
-
-  for (let i = 0; i < SEG_U; i++) {
-    const t0 = topRimOffset + i * 2
-    const t1 = topRimOffset + (i + 1) * 2
+  for (let i = 0; i < nu; i++) {
+    const t0 = topRimStart + i * 2
+    const t1 = t0 + 2
+    // +B = (+T) x (-N)
     edgeIndices.push(t0, t1, t0 + 1, t1, t1 + 1, t0 + 1)
 
-    const b0 = botRimOffset + i * 2
-    const b1 = botRimOffset + (i + 1) * 2
-    edgeIndices.push(b0, b0 + 1, b1, b1, b0 + 1, b1 + 1)
+    const b0 = botRimStart + i * 2
+    const b1 = b0 + 2
+    // -B = (-N) x (+T)
+    edgeIndices.push(b0, b0 + 1, b1, b0 + 1, b1 + 1, b1)
   }
 
-  for (let j = 0; j < SEG_V; j++) {
-    const s0 = startCapOffset + j * 2
-    const s1 = startCapOffset + (j + 1) * 2
-    edgeIndices.push(s0, s1, s0 + 1, s1, s1 + 1, s0 + 1)
-
-    const e0 = endCapOffset + j * 2
-    const e1 = endCapOffset + (j + 1) * 2
-    edgeIndices.push(e0, e0 + 1, e1, e1, e0 + 1, e1 + 1)
-  }
-
-  const allIndices = new Uint32Array(frontIndices.length + backIndices.length + edgeIndices.length)
-  allIndices.set(frontIndices, 0)
-  allIndices.set(backIndices, frontIndices.length)
-  allIndices.set(edgeIndices, frontIndices.length + backIndices.length)
+  const allIndices = new Uint32Array(innerIndices.length + edgeIndices.length)
+  allIndices.set(innerIndices, 0)
+  allIndices.set(edgeIndices, innerIndices.length)
 
   const geom = new THREE.BufferGeometry()
-  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geom.setAttribute('aOpenCenter', new THREE.Float32BufferAttribute(openCenter, 3))
+  geom.setAttribute('aTargetWorld', new THREE.Float32BufferAttribute(targetWorld, 3))
+  geom.setAttribute('aTargetCenterWorld', new THREE.Float32BufferAttribute(targetCenterWorld, 3))
+  geom.setAttribute('aTargetNorm', new THREE.Float32BufferAttribute(targetNorm, 3))
+  geom.setAttribute('aOpenNorm', new THREE.Float32BufferAttribute(openNorm, 3))
+  geom.setAttribute('aArcAmp', new THREE.Float32BufferAttribute(arcAmp, 1))
+  geom.setAttribute('aArcNormal', new THREE.Float32BufferAttribute(arcNormal, 3))
   geom.setIndex(new THREE.BufferAttribute(allIndices, 1))
   geom.clearGroups()
-  geom.addGroup(0, frontIndices.length, 0)
-  geom.addGroup(frontIndices.length, backIndices.length, 1)
-  geom.addGroup(frontIndices.length + backIndices.length, edgeIndices.length, 2)
-
+  geom.addGroup(0, innerIndices.length, 0)
+  geom.addGroup(innerIndices.length, edgeIndices.length, 1)
   return geom
+}
+
+function createExtensionArmGeometry(
+  band: ClosedBandSurfaceSpec,
+  openEdgePx: THREE.Vector3[],
+  uAnchor: number,
+  uArmTarget: number,
+  side: 'leading' | 'trailing',
+) {
+  const su = ARM_SEG_U
+  const sv = ARM_SEG_V
+  const pos: number[] = []
+  const norms: number[] = []
+  const uvs: number[] = []
+  const anchorOpenPx: number[] = []
+  const openCenterPxAttr: number[] = []
+  const armParams: number[] = []
+  const armSpan: number[] = []
+  const faceMask: number[] = []
+  const openNorm: number[] = []
+
+  const edgeTopPx = openEdgePx[0]
+  const edgeBotPx = openEdgePx[OPEN_FACE_NV]
+  const edgeCenterPx = new THREE.Vector3().addVectors(edgeTopPx, edgeBotPx).multiplyScalar(0.5)
+  const edgeSpanPx = edgeTopPx.distanceTo(edgeBotPx)
+
+  const _tp = new THREE.Vector3()
+  const _tn = new THREE.Vector3()
+  const _tVec = new THREE.Vector3()
+  const _bVec = new THREE.Vector3()
+
+  const flipLeading = side === 'leading'
+  const capSign = flipLeading ? -1 : 1
+
+  const pushVert = (
+    edgeIdx: number,
+    s: number,
+    bFrac: number,
+    thickFrac: number,
+    mN: number,
+    mB: number,
+    mT: number,
+    onx: number,
+    ony: number,
+    onz: number,
+    uvY: number,
+  ) => {
+    const uStatic = uAnchor + (uArmTarget - uAnchor) * s
+    evalClosedBandSurface(band, uStatic, bFrac, thickFrac, _tp, _tn, _tVec, _bVec)
+    pos.push(_tp.x, _tp.y, _tp.z)
+    norms.push(
+      _tn.x * mN + _bVec.x * mB + _tVec.x * mT,
+      _tn.y * mN + _bVec.y * mB + _tVec.y * mT,
+      _tn.z * mN + _bVec.z * mB + _tVec.z * mT,
+    )
+    uvs.push(uStatic, uvY)
+    const ep = openEdgePx[edgeIdx]
+    anchorOpenPx.push(ep.x, ep.y, ep.z)
+    openCenterPxAttr.push(edgeCenterPx.x, edgeCenterPx.y, edgeCenterPx.z)
+    armParams.push(s, bFrac, thickFrac, edgeSpanPx)
+    armSpan.push(uAnchor, uArmTarget)
+    faceMask.push(mN, mB, mT)
+    openNorm.push(onx, ony, onz)
+  }
+
+  const pushArmQuad = (out: number[], v00: number, v10: number, v01: number, v11: number, flip: boolean) => {
+    if (!flip) out.push(v00, v01, v10, v01, v11, v10)
+    else out.push(v00, v10, v01, v10, v11, v01)
+  }
+
+  // Group 0: outer face (+N)
+  const outerStart = 0
+  for (let i = 0; i <= su; i++) {
+    const s = i / su
+    for (let j = 0; j <= sv; j++) {
+      const vOpen = j / sv
+      pushVert(j * 2, s, 0.5 - vOpen, 0.5, 1, 0, 0, 0, 0, 1, 1 - vOpen)
+    }
+  }
+  const outerIdx: number[] = []
+  for (let i = 0; i < su; i++) {
+    for (let j = 0; j < sv; j++) {
+      const a = outerStart + i * (sv + 1) + j
+      pushArmQuad(outerIdx, a, a + sv + 1, a + 1, a + sv + 2, flipLeading)
+    }
+  }
+
+  // Group 1: inner face (-N)
+  const innerStart = pos.length / 3
+  for (let i = 0; i <= su; i++) {
+    const s = i / su
+    for (let j = 0; j <= sv; j++) {
+      const vOpen = j / sv
+      pushVert(j * 2, s, 0.5 - vOpen, -0.5, -1, 0, 0, 0, 0, -1, 1 - vOpen)
+    }
+  }
+  const innerIdx: number[] = []
+  for (let i = 0; i < su; i++) {
+    for (let j = 0; j < sv; j++) {
+      const a = innerStart + i * (sv + 1) + j
+      pushArmQuad(innerIdx, a, a + sv + 1, a + 1, a + sv + 2, !flipLeading)
+    }
+  }
+
+  // Group 2: top rim (+B), bot rim (-B), and tip cap (+/-T)
+  const topRimStart = pos.length / 3
+  for (let i = 0; i <= su; i++) {
+    const s = i / su
+    pushVert(0, s, 0.5, 0.5, 0, 1, 0, 0, 1, 0, 0)
+    pushVert(0, s, 0.5, -0.5, 0, 1, 0, 0, 1, 0, 1)
+  }
+  const botRimStart = pos.length / 3
+  for (let i = 0; i <= su; i++) {
+    const s = i / su
+    pushVert(OPEN_FACE_NV, s, -0.5, 0.5, 0, -1, 0, 0, -1, 0, 0)
+    pushVert(OPEN_FACE_NV, s, -0.5, -0.5, 0, -1, 0, 0, -1, 0, 1)
+  }
+  const capStart = pos.length / 3
+  for (let j = 0; j <= sv; j++) {
+    const vOpen = j / sv
+    pushVert(j * 2, 1, 0.5 - vOpen, 0.5, 0, 0, capSign, 0, 0, capSign, 0)
+    pushVert(j * 2, 1, 0.5 - vOpen, -0.5, 0, 0, capSign, 0, 0, capSign, 1)
+  }
+
+  const edgeIdx: number[] = []
+  for (let i = 0; i < su; i++) {
+    const t0 = topRimStart + i * 2
+    pushArmQuad(edgeIdx, t0, t0 + 2, t0 + 1, t0 + 3, !flipLeading)
+    const b0 = botRimStart + i * 2
+    pushArmQuad(edgeIdx, b0, b0 + 2, b0 + 1, b0 + 3, flipLeading)
+  }
+  for (let j = 0; j < sv; j++) {
+    const c0 = capStart + j * 2
+    pushArmQuad(edgeIdx, c0, c0 + 1, c0 + 2, c0 + 3, flipLeading)
+  }
+
+  const allIdx = new Uint32Array(outerIdx.length + innerIdx.length + edgeIdx.length)
+  allIdx.set(outerIdx, 0)
+  allIdx.set(innerIdx, outerIdx.length)
+  allIdx.set(edgeIdx, outerIdx.length + innerIdx.length)
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geom.setAttribute('aAnchorOpenPx', new THREE.Float32BufferAttribute(anchorOpenPx, 3))
+  geom.setAttribute('aOpenCenterPx', new THREE.Float32BufferAttribute(openCenterPxAttr, 3))
+  geom.setAttribute('aArmParams', new THREE.Float32BufferAttribute(armParams, 4))
+  geom.setAttribute('aArmSpan', new THREE.Float32BufferAttribute(armSpan, 2))
+  geom.setAttribute('aFaceMask', new THREE.Float32BufferAttribute(faceMask, 3))
+  geom.setAttribute('aOpenNorm', new THREE.Float32BufferAttribute(openNorm, 3))
+  geom.setIndex(new THREE.BufferAttribute(allIdx, 1))
+  geom.clearGroups()
+  geom.addGroup(0, outerIdx.length, 0)
+  geom.addGroup(outerIdx.length, innerIdx.length, 1)
+  geom.addGroup(outerIdx.length + innerIdx.length, edgeIdx.length, 2)
+  return geom
+}
+
+function buildMinimalTwistFrames(centers: THREE.Vector3[]) {
+  const count = centers.length - 1
+  const tangents: THREE.Vector3[] = []
+  const normals: THREE.Vector3[] = []
+  const binormals: THREE.Vector3[] = []
+
+  for (let i = 0; i <= count; i++) {
+    const prev = centers[(i - 1 + count) % count]
+    const next = centers[(i + 1) % count]
+    tangents.push(new THREE.Vector3().subVectors(next, prev).normalize())
+  }
+
+  // Initial normal oriented stably toward +Z / up
+  const ref = new THREE.Vector3(0, 0, 1)
+  const n0 = ref.clone().addScaledVector(tangents[0], -ref.dot(tangents[0]))
+  if (n0.lengthSq() < 1e-4) n0.set(0, 1, 0).addScaledVector(tangents[0], -tangents[0].y)
+  n0.normalize()
+  normals.push(n0)
+  binormals.push(new THREE.Vector3().crossVectors(n0, tangents[0]).normalize())
+
+  const qRot = new THREE.Quaternion()
+  for (let i = 1; i <= count; i++) {
+    qRot.setFromUnitVectors(tangents[i - 1], tangents[i])
+    const nNext = normals[i - 1].clone().applyQuaternion(qRot)
+    nNext.addScaledVector(tangents[i], -nNext.dot(tangents[i])).normalize()
+    normals.push(nNext)
+    binormals.push(new THREE.Vector3().crossVectors(nNext, tangents[i]).normalize())
+  }
+
+  // Close parallel-transport holonomy cleanly across the loop
+  const cosGap = THREE.MathUtils.clamp(normals[count].dot(normals[0]), -1, 1)
+  const sinGap = normals[0].dot(binormals[count])
+  const totalTwist = Math.atan2(sinGap, cosGap)
+  for (let i = 0; i <= count; i++) {
+    const corr = totalTwist * (i / count)
+    const c = Math.cos(corr)
+    const s = Math.sin(corr)
+    const nOrig = normals[i].clone()
+    const bOrig = binormals[i].clone()
+    normals[i].copy(nOrig).multiplyScalar(c).addScaledVector(bOrig, s).normalize()
+    binormals[i].copy(bOrig).multiplyScalar(c).addScaledVector(nOrig, -s).normalize()
+  }
+  return { tangents, normals, binormals }
+}
+
+function createGpuRedThreadGeometry(
+  evalOpen: (u: number, out: THREE.Vector3) => void,
+  evalClosed: (u: number, out: THREE.Vector3) => void,
+) {
+  const openCenters: THREE.Vector3[] = []
+  const closedCenters: THREE.Vector3[] = []
+  for (let i = 0; i <= THREAD_SEG_U; i++) {
+    const u = i / THREAD_SEG_U
+    const po = new THREE.Vector3()
+    const pc = new THREE.Vector3()
+    evalOpen(u % 1, po)
+    evalClosed(u % 1, pc)
+    openCenters.push(po)
+    closedCenters.push(pc)
+  }
+
+  const openFrames = buildMinimalTwistFrames(openCenters)
+  const closedFrames = buildMinimalTwistFrames(closedCenters)
+
+  // Roll open cross-section at i = 0 so its reference normal closely aligns with closed normal
+  const nOpen0 = openFrames.normals[0]
+  const nClosed0 = closedFrames.normals[0]
+  const bOpen0 = openFrames.binormals[0]
+  const alignRoll = Math.atan2(nClosed0.dot(bOpen0), nClosed0.dot(nOpen0))
+  const cR = Math.cos(alignRoll)
+  const sR = Math.sin(alignRoll)
+  for (let i = 0; i <= THREAD_SEG_U; i++) {
+    const nO = openFrames.normals[i].clone()
+    const bO = openFrames.binormals[i].clone()
+    openFrames.normals[i].copy(nO).multiplyScalar(cR).addScaledVector(bO, sR).normalize()
+    openFrames.binormals[i].copy(bO).multiplyScalar(cR).addScaledVector(nO, -sR).normalize()
+  }
+
+  const pos: number[] = []
+  const norm: number[] = []
+  const uv: number[] = []
+  const openCenterAttr: number[] = []
+  const openDirAttr: number[] = []
+  const closedCenterAttr: number[] = []
+  const closedDirAttr: number[] = []
+  const idx: number[] = []
+
+  const radial = THREAD_RADIAL
+  for (let i = 0; i <= THREAD_SEG_U; i++) {
+    const u = i / THREAD_SEG_U
+    const po = openCenters[i]
+    const pc = closedCenters[i]
+    const no = openFrames.normals[i]
+    const bo = openFrames.binormals[i]
+    const nc = closedFrames.normals[i]
+    const bc = closedFrames.binormals[i]
+
+    for (let j = 0; j <= radial; j++) {
+      const phi = (j / radial) * Math.PI * 2
+      const cp = Math.cos(phi)
+      const sp = Math.sin(phi)
+
+      const odx = no.x * cp + bo.x * sp
+      const ody = no.y * cp + bo.y * sp
+      const odz = no.z * cp + bo.z * sp
+
+      const cdx = nc.x * cp + bc.x * sp
+      const cdy = nc.y * cp + bc.y * sp
+      const cdz = nc.z * cp + bc.z * sp
+
+      pos.push(pc.x + cdx * THREAD_RADIUS, pc.y + cdy * THREAD_RADIUS, pc.z + cdz * THREAD_RADIUS)
+      norm.push(cdx, cdy, cdz)
+      uv.push(u, j / radial)
+      openCenterAttr.push(po.x, po.y, po.z)
+      openDirAttr.push(odx, ody, odz)
+      closedCenterAttr.push(pc.x, pc.y, pc.z)
+      closedDirAttr.push(cdx, cdy, cdz)
+    }
+  }
+
+  for (let i = 0; i < THREAD_SEG_U; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * (radial + 1) + j
+      const b = (i + 1) * (radial + 1) + j
+      const c = (i + 1) * (radial + 1) + (j + 1)
+      const d = i * (radial + 1) + (j + 1)
+      // (+T) x (+B) = +N outward
+      idx.push(a, b, d, b, c, d)
+    }
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  geom.setAttribute('aOpenCenterPx', new THREE.Float32BufferAttribute(openCenterAttr, 3))
+  geom.setAttribute('aOpenDir', new THREE.Float32BufferAttribute(openDirAttr, 3))
+  geom.setAttribute('aClosedCenter', new THREE.Float32BufferAttribute(closedCenterAttr, 3))
+  geom.setAttribute('aClosedDir', new THREE.Float32BufferAttribute(closedDirAttr, 3))
+  geom.setIndex(idx)
+
+  return {
+    geom,
+    openSamples: openCenters.slice(0, THREAD_SEG_U),
+    closedSamples: closedCenters.slice(0, THREAD_SEG_U),
+  }
+}
+
+const _stcA = new THREE.Vector3()
+const _stcB = new THREE.Vector3()
+function sampleThreadCenter(
+  openSamples: THREE.Vector3[],
+  closedSamples: THREE.Vector3[],
+  u: number,
+  threadT: number,
+  openScale: number,
+  out: THREE.Vector3,
+) {
+  const n = openSamples.length
+  const wrapped = (((u % 1) + 1) % 1) * n
+  const i0 = Math.floor(wrapped) % n
+  const i1 = (i0 + 1) % n
+  const f = wrapped - Math.floor(wrapped)
+  _stcA.lerpVectors(openSamples[i0], openSamples[i1], f).multiplyScalar(openScale)
+  _stcB.lerpVectors(closedSamples[i0], closedSamples[i1], f)
+  out.lerpVectors(_stcA, _stcB, threadT)
 }
 
 function createCoreWireSegments(radius: number, mat: THREE.LineBasicMaterial) {
@@ -1066,6 +1426,302 @@ function createCoreWireSegments(radius: number, mat: THREE.LineBasicMaterial) {
   return new THREE.LineSegments(geo, mat)
 }
 
+function createCompletionDepthMaterial(morphU: { value: number }, openScaleU: { value: number }, id: string) {
+  const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMorphT = morphU
+    shader.uniforms.uOpenScale = openScaleU
+    shader.vertexShader =
+      `attribute vec3 aOpenCenter;
+attribute vec3 aTargetWorld;
+attribute vec3 aTargetCenterWorld;
+attribute float aArcAmp;
+attribute vec3 aArcNormal;
+uniform float uMorphT;
+uniform float uOpenScale;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  float cmT = clamp(uMorphT, 0.0, 1.0);
+  float cmW = smoothstep(0.0, 0.55, cmT);
+  vec3 cNowD = mix(aOpenCenter * uOpenScale, aTargetCenterWorld, cmT);
+  vec3 oNowD = mix((position - aOpenCenter) * uOpenScale, aTargetWorld - aTargetCenterWorld, cmW);
+  float arcLift = sin(cmT * 3.14159265) * aArcAmp;
+  transformed = cNowD + oNowD + aArcNormal * arcLift;`,
+      )
+  }
+  depthMat.customProgramCacheKey = () => `comp-depth-${id}`
+  return depthMat
+}
+
+function patchCompletionMaterial(
+  mat: THREE.MeshStandardMaterial,
+  cacheKey: string,
+  morphU: { value: number },
+  litBlendU: { value: number },
+  openScaleU: { value: number },
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMorphT = morphU
+    shader.uniforms.uLitBlend = litBlendU
+    shader.uniforms.uOpenScale = openScaleU
+    shader.vertexShader =
+      `attribute vec3 aOpenCenter;
+attribute vec3 aTargetWorld;
+attribute vec3 aTargetCenterWorld;
+attribute vec3 aTargetNorm;
+attribute vec3 aOpenNorm;
+attribute float aArcAmp;
+attribute vec3 aArcNormal;
+uniform float uMorphT;
+uniform float uOpenScale;\n` +
+      shader.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+  float cmpN = clamp(uMorphT, 0.0, 1.0);
+  objectNormal = normalize(mix(aOpenNorm, aTargetNorm, smoothstep(0.0, 0.85, cmpN)));`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+  float cmpV = clamp(uMorphT, 0.0, 1.0);
+  float cmpW = smoothstep(0.0, 0.55, cmpV);
+  vec3 cNowV = mix(aOpenCenter * uOpenScale, aTargetCenterWorld, cmpV);
+  vec3 oNowV = mix((position - aOpenCenter) * uOpenScale, aTargetWorld - aTargetCenterWorld, cmpW);
+  float arcLift = sin(cmpV * 3.14159265) * aArcAmp;
+  transformed = cNowV + oNowV + aArcNormal * arcLift;`,
+        )
+
+    shader.fragmentShader =
+      `uniform float uLitBlend;\n` +
+      shader.fragmentShader.replace(
+        '#include <colorspace_fragment>',
+        `#include <colorspace_fragment>
+  vec3 compUnlit = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+  gl_FragColor.rgb = mix(compUnlit, gl_FragColor.rgb, uLitBlend);`,
+      )
+  }
+  mat.customProgramCacheKey = () => cacheKey
+}
+
+function applyRingUniforms(
+  uniforms: Record<string, THREE.IUniform>,
+  bandIndex: number,
+  bumpsVec: THREE.Vector4[],
+) {
+  const b = CLOSED_RING_BASES[bandIndex]
+  uniforms.uRingU = { value: b.U }
+  uniforms.uRingV = { value: b.V }
+  uniforms.uRingPhase = { value: CLOSED_PHASES[bandIndex] }
+  uniforms.uRingR0 = { value: R0 }
+  uniforms.uBandWidth = { value: WIDTH }
+  uniforms.uBandThickness = { value: THICKNESS }
+  uniforms.uRingBumps = { value: bumpsVec }
+}
+
+const ARM_VERTEX_PREAMBLE = /* glsl */ `
+attribute vec3 aAnchorOpenPx;
+attribute vec3 aOpenCenterPx;
+attribute vec4 aArmParams;
+attribute vec2 aArmSpan;
+attribute vec3 aFaceMask;
+attribute vec3 aOpenNorm;
+uniform float uMorphT;
+uniform float uOpenScale;
+${BAND_RING_EVAL_GLSL}
+vec3 evalArmVertexPos(
+  float uCurr,
+  float amT,
+  out vec3 outTanC,
+  out vec3 outBinC,
+  out vec3 outNormC
+) {
+  vec3 cA; vec3 tA; vec3 bA; vec3 nA;
+  evalClosedRingBasis(aArmSpan.x, cA, tA, bA, nA);
+  vec3 cC;
+  evalClosedRingBasis(uCurr, cC, outTanC, outBinC, outNormC);
+
+  vec3 openCenterW = aOpenCenterPx * uOpenScale;
+  vec3 armCenter = mix(openCenterW, cA, amT) + (cC - cA);
+
+  vec3 openOffA = (aAnchorOpenPx - aOpenCenterPx) * uOpenScale;
+  if (aArmParams.z < 0.0) openOffA.z -= 0.5 * uOpenScale;
+  vec3 closedOffA = bA * (aArmParams.y * uBandWidth) + nA * (aArmParams.z * uBandThickness);
+  vec3 closedOffC = outBinC * (aArmParams.y * uBandWidth) + outNormC * (aArmParams.z * uBandThickness);
+
+  float tW = smoothstep(0.0, 0.55, amT);
+  vec3 offAtAnchor = mix(openOffA, closedOffA, tW);
+  float widthScale = mix(clamp((aArmParams.w * uOpenScale) / uBandWidth, 0.02, 1.0), 1.0, tW);
+  vec3 armOffset = mix(offAtAnchor, closedOffC * widthScale, smoothstep(0.0, 0.28, aArmParams.x));
+  return armCenter + armOffset;
+}
+`
+
+function createArmDepthMaterial(
+  bandIndex: number,
+  bumpsVec: THREE.Vector4[],
+  morphU: { value: number },
+  openScaleU: { value: number },
+) {
+  const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMorphT = morphU
+    shader.uniforms.uOpenScale = openScaleU
+    applyRingUniforms(shader.uniforms, bandIndex, bumpsVec)
+    shader.vertexShader =
+      ARM_VERTEX_PREAMBLE +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  float amTD = clamp(uMorphT, 0.0, 1.0);
+  float amExtD = smoothstep(0.24, 0.95, amTD);
+  float uCurrD = mix(aArmSpan.x, aArmSpan.y, aArmParams.x * amExtD);
+  vec3 tCD; vec3 bCD; vec3 nCD;
+  transformed = evalArmVertexPos(uCurrD, amTD, tCD, bCD, nCD);`,
+      )
+  }
+  depthMat.customProgramCacheKey = () => `arm-depth-${bandIndex}`
+  return depthMat
+}
+
+function patchExtensionArmMaterial(
+  mat: THREE.MeshStandardMaterial,
+  cacheKey: string,
+  bandIndex: number,
+  bumpsVec: THREE.Vector4[],
+  morphU: { value: number },
+  litBlendU: { value: number },
+  texMorphU: { value: number },
+  openScaleU: { value: number },
+  closedTex: THREE.Texture | null,
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMorphT = morphU
+    shader.uniforms.uLitBlend = litBlendU
+    shader.uniforms.uTexMorph = texMorphU
+    shader.uniforms.uOpenScale = openScaleU
+    if (closedTex) shader.uniforms.uClosedMap = { value: closedTex }
+    applyRingUniforms(shader.uniforms, bandIndex, bumpsVec)
+
+    shader.vertexShader =
+      ARM_VERTEX_PREAMBLE +
+      shader.vertexShader
+        .replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+  float amTN = clamp(uMorphT, 0.0, 1.0);
+  float amExtN = smoothstep(0.24, 0.95, amTN);
+  float uCurrN = mix(aArmSpan.x, aArmSpan.y, aArmParams.x * amExtN);
+  vec2 extUv = vec2(uCurrN, uv.y);
+#ifdef USE_MAP
+  vMapUv = ( mapTransform * vec3( extUv, 1.0 ) ).xy;
+#endif
+#ifdef USE_NORMALMAP
+  vNormalMapUv = ( normalMapTransform * vec3( extUv, 1.0 ) ).xy;
+#endif
+#ifdef USE_ROUGHNESSMAP
+  vRoughnessMapUv = ( roughnessMapTransform * vec3( extUv, 1.0 ) ).xy;
+#endif`,
+        )
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+  vec3 tCN; vec3 bCN; vec3 nCN;
+  vec3 morphedArmPos = evalArmVertexPos(uCurrN, amTN, tCN, bCN, nCN);
+  vec3 closedNormA = aFaceMask.x * nCN + aFaceMask.y * bCN + aFaceMask.z * tCN;
+  objectNormal = normalize(mix(aOpenNorm, closedNormA, smoothstep(0.0, 0.65, amTN)));`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+  transformed = morphedArmPos;`,
+        )
+
+    let fs = `uniform float uLitBlend;\nuniform float uTexMorph;\n`
+    if (closedTex) fs += `uniform sampler2D uClosedMap;\n`
+    fs += shader.fragmentShader
+    if (closedTex) {
+      fs = fs.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledBase = texture2D( map, vMapUv );
+  vec4 sampledClosed = texture2D( uClosedMap, vMapUv );
+  diffuseColor *= mix( sampledBase, sampledClosed, uTexMorph );
+#endif`,
+      )
+    }
+    fs = fs.replace(
+      '#include <colorspace_fragment>',
+      `#include <colorspace_fragment>
+  vec3 armUnlit = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+  gl_FragColor.rgb = mix(armUnlit, gl_FragColor.rgb, uLitBlend);`,
+    )
+    shader.fragmentShader = fs
+  }
+  mat.customProgramCacheKey = () => cacheKey
+}
+
+function patchRedThreadMaterial(
+  mat: THREE.MeshStandardMaterial,
+  threadMorphU: { value: number },
+  openScaleU: { value: number },
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uThreadMorph = threadMorphU
+    shader.uniforms.uOpenScale = openScaleU
+    shader.uniforms.uTubeRadius = { value: THREAD_RADIUS }
+    shader.vertexShader =
+      `attribute vec3 aOpenCenterPx;
+attribute vec3 aOpenDir;
+attribute vec3 aClosedCenter;
+attribute vec3 aClosedDir;
+uniform float uThreadMorph;
+uniform float uOpenScale;
+uniform float uTubeRadius;\n` +
+      shader.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+  float thTN = clamp(uThreadMorph, 0.0, 1.0);
+  vec3 dNowN = normalize(mix(aOpenDir, aClosedDir, thTN));
+  objectNormal = dNowN;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+  vec3 cNowV = mix(aOpenCenterPx * uOpenScale, aClosedCenter, thTN);
+  transformed = cNowV + dNowN * uTubeRadius;`,
+        )
+  }
+  mat.customProgramCacheKey = () => 'gpu-red-thread'
+
+  const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uThreadMorph = threadMorphU
+    shader.uniforms.uOpenScale = openScaleU
+    shader.uniforms.uTubeRadius = { value: THREAD_RADIUS }
+    shader.vertexShader =
+      `attribute vec3 aOpenCenterPx;
+attribute vec3 aOpenDir;
+attribute vec3 aClosedCenter;
+attribute vec3 aClosedDir;
+uniform float uThreadMorph;
+uniform float uOpenScale;
+uniform float uTubeRadius;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  float thTD = clamp(uThreadMorph, 0.0, 1.0);
+  vec3 cNowD = mix(aOpenCenterPx * uOpenScale, aClosedCenter, thTD);
+  vec3 dNowD = normalize(mix(aOpenDir, aClosedDir, thTD));
+  transformed = cNowD + dNowD * uTubeRadius;`,
+      )
+  }
+  depthMat.customProgramCacheKey = () => 'gpu-red-thread-depth'
+  return depthMat
+}
+
 export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): OrbitalSculptureHandle {
   const { canvas, transparent = true, lightMode = false, smallScreen = false } = options
 
@@ -1091,10 +1747,10 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 100)
   camera.position.set(0, 0.02, 9.8)
 
-  const hemiLight = new THREE.HemisphereLight(0xffe8cb, 0x0c0704, 0.28)
+  const hemiLight = new THREE.HemisphereLight(0xffe4c2, 0x090502, 0.14)
   scene.add(hemiLight)
 
-  const keyLight = new THREE.DirectionalLight(0xfff0dc, 3.25)
+  const keyLight = new THREE.DirectionalLight(0xfff0dc, 3.4)
   keyLight.position.set(-4.6, 6.4, 5.6)
   keyLight.castShadow = true
   keyLight.shadow.mapSize.width = smallScreen ? 1024 : 2048
@@ -1110,15 +1766,15 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   keyLight.shadow.radius = 3.5
   scene.add(keyLight)
 
-  const rimLight = new THREE.DirectionalLight(0xffe2be, 1.8)
+  const rimLight = new THREE.DirectionalLight(0xffe0b5, 1.45)
   rimLight.position.set(5.4, 4.6, -4.0)
   scene.add(rimLight)
 
-  const bounceLight = new THREE.PointLight(0xd97834, 0.8, 10.0, 1.6)
+  const bounceLight = new THREE.PointLight(0xc95f20, 0.85, 10.0, 1.6)
   bounceLight.position.set(0.5, -1.8, 1.2)
   scene.add(bounceLight)
 
-  const contourLight = new THREE.DirectionalLight(0xffd9b0, 0.5)
+  const contourLight = new THREE.DirectionalLight(0xffd9b0, 0.22)
   contourLight.position.set(-5.5, 1.2, 2.5)
   scene.add(contourLight)
 
@@ -1148,22 +1804,48 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   const materialsToDispose: THREE.Material[] = []
   const geometriesToDispose: THREE.BufferGeometry[] = []
 
-  const buildBandMaterials = (
-    seed: number,
-    motifs: { u: number; rot: number; fn: (c: CanvasRenderingContext2D) => void }[],
-  ) => {
-    const outerCanvas = createParchmentCanvas(seed, TEX_W, TEX_H, false)
-    const octx = outerCanvas.getContext('2d')!
-    motifs.forEach(({ u, rot, fn }) => drawMotifAtU(octx, u, rot, fn))
+  // Shared GPU morph uniforms
+  const openScaleU = { value: 1 }
+  const invOpenScaleU = { value: 1 }
+  const rimFadeU = { value: 1 }
+  const threadMorphU = { value: 0 }
+  const threadFadeU = { value: 1 }
+  const beadMorphU = { value: 0 }
+  const beadFadeU = { value: 1 }
+  const dashFadeU = { value: 1 }
+  const beadTargetWorld = new THREE.Vector3()
+
+  const bandMorphT = [0, 0, 0, 0].map(() => ({ value: 0 }))
+  const bandLitBlend = [0, 0, 0, 0].map(() => ({ value: 0 }))
+  const bandTexMorph = [0, 0, 0, 0].map(() => ({ value: 0 }))
+  const bandSecFade = [0, 0, 0, 0].map(() => ({ value: 1 }))
+  const bandCompAlpha = [0, 0, 0, 0].map(() => ({ value: 0 }))
+  const bandArmAlpha = [0, 0, 0, 0].map(() => ({ value: 0 }))
+
+  type MotifSpec = { u: number; rot: number; fn: (c: CanvasRenderingContext2D) => void }
+  const buildBandTextures = (seed: number, closedMotifs: MotifSpec[]) => {
+    const baseCanvas = createParchmentCanvas(seed, TEX_W, TEX_H, false)
+    const closedCanvas = document.createElement('canvas')
+    closedCanvas.width = TEX_W
+    closedCanvas.height = TEX_H
+    const closedCtx = closedCanvas.getContext('2d')!
+    closedCtx.drawImage(baseCanvas, 0, 0)
+    closedMotifs.forEach(({ u, rot, fn }) => drawMotifAtU(closedCtx, u, rot, fn))
 
     const innerCanvas = createParchmentCanvas(seed + 77, TEX_W, TEX_H, true)
     const { normalMap, roughnessMap } = createSubtlePaperMaps(seed + 150, maxAnisotropy)
 
-    const outerTex = new THREE.CanvasTexture(outerCanvas)
-    outerTex.colorSpace = THREE.SRGBColorSpace
-    outerTex.anisotropy = maxAnisotropy
-    outerTex.wrapS = THREE.RepeatWrapping
-    outerTex.wrapT = THREE.ClampToEdgeWrapping
+    const baseTex = new THREE.CanvasTexture(baseCanvas)
+    baseTex.colorSpace = THREE.SRGBColorSpace
+    baseTex.anisotropy = maxAnisotropy
+    baseTex.wrapS = THREE.RepeatWrapping
+    baseTex.wrapT = THREE.ClampToEdgeWrapping
+
+    const closedTex = new THREE.CanvasTexture(closedCanvas)
+    closedTex.colorSpace = THREE.SRGBColorSpace
+    closedTex.anisotropy = maxAnisotropy
+    closedTex.wrapS = THREE.RepeatWrapping
+    closedTex.wrapT = THREE.ClampToEdgeWrapping
 
     const innerTex = new THREE.CanvasTexture(innerCanvas)
     innerTex.colorSpace = THREE.SRGBColorSpace
@@ -1171,86 +1853,294 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     innerTex.wrapS = THREE.RepeatWrapping
     innerTex.wrapT = THREE.ClampToEdgeWrapping
 
-    const outerMat = new THREE.MeshStandardMaterial({
-      map: outerTex,
-      normalMap,
-      normalScale: new THREE.Vector2(0.075, 0.075),
-      roughnessMap,
-      roughness: 0.88,
-      metalness: 0.02,
-      side: THREE.FrontSide,
-    })
-
-    const innerMat = new THREE.MeshStandardMaterial({
-      map: innerTex,
-      normalMap,
-      normalScale: new THREE.Vector2(0.065, 0.065),
-      roughnessMap,
-      roughness: 0.92,
-      metalness: 0.02,
-      side: THREE.FrontSide,
-    })
-
-    const edgeMat = new THREE.MeshStandardMaterial({
-      color: 0xf2dab8,
-      roughness: 0.78,
-      metalness: 0.02,
-      side: THREE.FrontSide,
-    })
-
-    texturesToDispose.push(outerTex, innerTex, normalMap, roughnessMap)
-    materialsToDispose.push(outerMat, innerMat, edgeMat)
-    return [outerMat, innerMat, edgeMat]
+    texturesToDispose.push(baseTex, closedTex, innerTex, normalMap, roughnessMap)
+    return { baseTex, closedTex, innerTex, normalMap, roughnessMap }
   }
 
-  // Exact computed u positions for CLOSED targets!
+  // Exact computed u positions for CLOSED motif targets
   const u0Mtn = findClosedUForScreenTarget(0, CLOSED_PHASES[0], -0.24, 1.12)
   const u1Shield = findClosedUForScreenTarget(1, CLOSED_PHASES[1], -0.78, -0.96)
-  const u2Wave = findClosedUForScreenTarget(2, CLOSED_PHASES[2], -0.06, -1.24)
-  const u3Cubes = findClosedUForScreenTarget(3, CLOSED_PHASES[3], 1.28, 0.08)
+  const u2Wave = findClosedUForScreenTarget(2, CLOSED_PHASES[2], -0.22, -1.24)
+  const u3Cubes = findClosedUForScreenTarget(3, CLOSED_PHASES[3], 1.22, -0.35)
   const u3Peak = findClosedUForScreenTarget(3, CLOSED_PHASES[3], -0.10, 1.82)
 
-  let barRot = computeClosedUprightAngle(3, 0.46)
+  let barRot = computeClosedUprightAngle(3, 0.48)
   if (barRot > Math.PI) barRot -= Math.PI * 2
 
-  const ribbonMaterials = [
-    // Band 0: Neural Network (u=0.30) + small subtle Mountain (u0Mtn -> 11:30 CLOSED & right of Neural in OPEN!)
-    buildBandMaterials(101, [
+  const bandTextures = [
+    buildBandTextures(101, [
       { u: 0.30, rot: 0, fn: motifNeuralNetwork },
-      { u: u0Mtn, rot: 0, fn: (ctx) => motifWireframeMountain(ctx, 0.72) },
+      { u: u0Mtn, rot: 0, fn: (ctx) => motifWireframeMountain(ctx, 0.72, false) },
     ]),
-    // Band 1: Hero Mountain (u=0.49 OPEN crest); Terminal (u=0.17) + Shield (u1Shield) stacked on front-left CLOSED!
-    buildBandMaterials(202, [
-      { u: 0.54, rot: 0, fn: (ctx) => motifWireframeMountain(ctx, 1.18) },
+    buildBandTextures(202, [
       { u: 0.17, rot: computeClosedUprightAngle(1, 0.17), fn: motifTerminalCode },
       { u: u1Shield, rot: computeClosedUprightAngle(1, u1Shield), fn: motifSecurityShield },
     ]),
-    // Band 2: Gaussian Dome (u=0.55) + Anomaly Waveform (u2Wave -> 6:00 CLOSED, tucked behind Band 1 in OPEN!)
-    buildBandMaterials(303, [
+    buildBandTextures(303, [
       { u: u2Wave, rot: 0, fn: motifAnomalyWaveform },
-      { u: 0.55, rot: 0, fn: motifGaussianDome },
+      { u: 0.58, rot: 0, fn: motifGaussianDome },
     ]),
-    // Band 3: Bar Chart (u=0.46, wrapped partial upright so bars point UP in both Open & Closed!) + Iso Red Cubes (u3Cubes) + top peak (u3Peak)
-    buildBandMaterials(404, [
-      { u: 0.46, rot: barRot * 0.65, fn: motifBarChart },
+    buildBandTextures(404, [
+      { u: 0.48, rot: barRot * 0.55, fn: motifBarChart },
       { u: u3Cubes, rot: computeClosedUprightAngle(3, u3Cubes), fn: motifIsometricCubes },
-      { u: u3Peak, rot: 0, fn: (ctx) => motifWireframeMountain(ctx, 0.62) },
+      { u: u3Peak, rot: 0, fn: (ctx) => motifWireframeMountain(ctx, 0.60, true) },
     ]),
   ]
+
+  // Temporary Scratch vectors for evalPoint closure
+  const _epCenter = new THREE.Vector3()
+  const _epNorm = new THREE.Vector3()
+
+  const bandSurfaceSpecs: ClosedBandSurfaceSpec[] = BAND_FACES.map((_, k) => ({
+    uStart: BAND_OPEN_RANGES[k][0],
+    uEnd: BAND_OPEN_RANGES[k][1],
+    evalPoint: (u, outPos, outNorm) => {
+      evalClosedBand(k, u, _epCenter, _epNorm)
+      outPos.copy(_epCenter)
+      outNorm.copy(_epNorm)
+    },
+    baseMap: bandTextures[k].baseTex,
+    closedMap: bandTextures[k].closedTex,
+    normalMap: bandTextures[k].normalMap,
+    roughnessMap: bandTextures[k].roughnessMap,
+    width: WIDTH,
+    thickness: THICKNESS,
+    morphT: bandMorphT[k],
+    litBlend: bandLitBlend[k],
+    texMorph: bandTexMorph[k],
+  }))
+
+  let aspect = 16 / 9
+  const cameraZFor = (me: number) => {
+    const baseZ = THREE.MathUtils.lerp(9.5, 8.45, me)
+    const refAspect = THREE.MathUtils.lerp(1.72, 1.35, me)
+    return aspect < refAspect ? baseZ * (refAspect / Math.max(0.55, aspect)) : baseZ
+  }
+  const computeOpenScale = () => {
+    const z0 = cameraZFor(0)
+    const visH = 2 * z0 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    return Math.min((OPEN_FIT * visH * aspect) / COMP_W, (OPEN_FIT * visH) / (COMP.y1 - COMP.y0))
+  }
+  let openScale = computeOpenScale()
+  openScaleU.value = openScale
+  invOpenScaleU.value = 1 / Math.max(1e-6, openScale)
 
   const sculptureRoot = new THREE.Group()
   scene.add(sculptureRoot)
 
-  const ribbonMeshes: THREE.Mesh[] = []
-  for (let k = 0; k < 4; k++) {
-    const geom = createThickRibbonGeometry()
-    geometriesToDispose.push(geom)
-    const mesh = new THREE.Mesh(geom, ribbonMaterials[k])
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    sculptureRoot.add(mesh)
-    ribbonMeshes.push(mesh)
+  // Open thread loop in reference pixels (joins run behind the ribbons)
+  const THREAD_OPEN_PX: [number, number, number][] = [
+    [530, 537, -120], [460, 566, -120], [390, 615, -120], [352, 665, -120], [340, 700, -120], [355, 731, -120],
+    [420, 756, -120], [530, 757, -120], [660, 728, -120], [740, 692, -130], [800, 645, -160], [840, 612, -160],
+    [880, 520, -160], [906, 411, -130], [960, 359, -120], [1050, 294, -120], [1130, 262, -120], [1225, 248, -120],
+    [1305, 257, -120], [1380, 285, -130], [1420, 340, -160], [1380, 430, -160], [1250, 480, -160], [1100, 480, -160],
+    [950, 480, -160], [800, 470, -160], [650, 490, -160], [560, 520, -140],
+  ]
+  const threadOpenCurve = new THREE.CatmullRomCurve3(
+    THREAD_OPEN_PX.map(([x, y, z]) => new THREE.Vector3(x - COMP_CX, COMP_CY - y, z)),
+    true,
+    'centripetal',
+  )
+  const threadClosedQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.34, -0.18, 0.24))
+  const evalThreadClosed = (u: number, outPos: THREE.Vector3) => {
+    const a = u * Math.PI * 2 + 3.45
+    outPos
+      .set(Math.cos(a) * 2.62, Math.sin(a) * 2.24, Math.sin(a * 2.0) * 0.22)
+      .applyQuaternion(threadClosedQuat)
   }
+
+  const openFrame = createOpenFrame(
+    {
+      bands: {
+        top: bandSurfaceSpecs[0],
+        mid: bandSurfaceSpecs[1],
+        low: bandSurfaceSpecs[2],
+        right: bandSurfaceSpecs[3],
+      },
+      openScale: openScaleU,
+      invOpenScale: invOpenScaleU,
+      secFade: bandSecFade,
+      rimFade: rimFadeU,
+      threadMorph: threadMorphU,
+      threadFade: threadFadeU,
+      evalThreadOpen: (u, out) => {
+        threadOpenCurve.getPointAt(((u % 1) + 1) % 1, out)
+      },
+      evalThreadClosed,
+      beadMorph: beadMorphU,
+      beadFade: beadFadeU,
+      beadTargetWorld,
+      dashFade: dashFadeU,
+    },
+    maxAnisotropy,
+    smallScreen ? 1.25 : 2,
+  )
+  openFrame.setLightMode(lightMode)
+  sculptureRoot.add(openFrame.group)
+
+  // Band completion meshes ([uStart, uEnd] inner + rims) & GPU extension arms ([uMid-1..uStart] & [uEnd..uMid])
+  type BandMeshesEntry = {
+    compMesh: THREE.Mesh
+    compInnerMat: THREE.MeshStandardMaterial
+    compEdgeMat: THREE.MeshStandardMaterial
+    leadArmMesh: THREE.Mesh
+    trailArmMesh: THREE.Mesh
+    armOuterMat: THREE.MeshStandardMaterial
+    armInnerMat: THREE.MeshStandardMaterial
+    armEdgeMat: THREE.MeshStandardMaterial
+  }
+
+  const bandMeshEntries: BandMeshesEntry[] = BAND_FACES.map((faceId, k) => {
+    const spec = bandSurfaceSpecs[k]
+    const texSet = bandTextures[k]
+    const bumpsVec = makeRingBumpsUniform(k)
+
+    const compGeo = createPrimaryCompletionGeometry(spec, openFrame.getFaceGrid(faceId))
+    geometriesToDispose.push(compGeo)
+
+    const compInnerMat = new THREE.MeshStandardMaterial({
+      map: texSet.innerTex,
+      normalMap: texSet.normalMap,
+      normalScale: new THREE.Vector2(0.065, 0.065),
+      roughnessMap: texSet.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.02,
+      side: THREE.FrontSide,
+      transparent: true,
+      opacity: 0,
+    })
+    patchCompletionMaterial(compInnerMat, `comp-inner-${k}`, bandMorphT[k], bandLitBlend[k], openScaleU)
+
+    const compEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xeebd8a,
+      roughness: 0.78,
+      metalness: 0.02,
+      side: THREE.FrontSide,
+      transparent: true,
+      opacity: 0,
+    })
+    patchCompletionMaterial(compEdgeMat, `comp-edge-${k}`, bandMorphT[k], bandLitBlend[k], openScaleU)
+
+    const compDepthMat = createCompletionDepthMaterial(bandMorphT[k], openScaleU, `${k}`)
+    materialsToDispose.push(compInnerMat, compEdgeMat, compDepthMat)
+
+    const compMesh = new THREE.Mesh(compGeo, [compInnerMat, compEdgeMat])
+    compMesh.customDepthMaterial = compDepthMat
+    compMesh.receiveShadow = true
+    compMesh.visible = false
+    sculptureRoot.add(compMesh)
+
+    const uCenter = 0.5 * (spec.uStart + spec.uEnd)
+    const uBack = uCenter + 0.5
+    const leadGeo = createExtensionArmGeometry(
+      spec,
+      openFrame.getFaceOpenEdge(faceId, 'start'),
+      spec.uStart,
+      uBack - 1.0,
+      'leading',
+    )
+    const trailGeo = createExtensionArmGeometry(
+      spec,
+      openFrame.getFaceOpenEdge(faceId, 'end'),
+      spec.uEnd,
+      uBack,
+      'trailing',
+    )
+    geometriesToDispose.push(leadGeo, trailGeo)
+
+    const armOuterMat = new THREE.MeshStandardMaterial({
+      map: texSet.baseTex,
+      normalMap: texSet.normalMap,
+      normalScale: new THREE.Vector2(0.075, 0.075),
+      roughnessMap: texSet.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.02,
+      side: THREE.FrontSide,
+      transparent: true,
+      opacity: 0,
+    })
+    patchExtensionArmMaterial(
+      armOuterMat,
+      `arm-outer-${k}`,
+      k,
+      bumpsVec,
+      bandMorphT[k],
+      bandLitBlend[k],
+      bandTexMorph[k],
+      openScaleU,
+      texSet.closedTex,
+    )
+
+    const armInnerMat = new THREE.MeshStandardMaterial({
+      map: texSet.innerTex,
+      normalMap: texSet.normalMap,
+      normalScale: new THREE.Vector2(0.065, 0.065),
+      roughnessMap: texSet.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.02,
+      side: THREE.FrontSide,
+      transparent: true,
+      opacity: 0,
+    })
+    patchExtensionArmMaterial(
+      armInnerMat,
+      `arm-inner-${k}`,
+      k,
+      bumpsVec,
+      bandMorphT[k],
+      bandLitBlend[k],
+      bandTexMorph[k],
+      openScaleU,
+      null,
+    )
+
+    const armEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xeebd8a,
+      roughness: 0.78,
+      metalness: 0.02,
+      side: THREE.FrontSide,
+      transparent: true,
+      opacity: 0,
+    })
+    patchExtensionArmMaterial(
+      armEdgeMat,
+      `arm-edge-${k}`,
+      k,
+      bumpsVec,
+      bandMorphT[k],
+      bandLitBlend[k],
+      bandTexMorph[k],
+      openScaleU,
+      null,
+    )
+
+    const armDepthMat = createArmDepthMaterial(k, bumpsVec, bandMorphT[k], openScaleU)
+    materialsToDispose.push(armOuterMat, armInnerMat, armEdgeMat, armDepthMat)
+
+    const armMats = [armOuterMat, armInnerMat, armEdgeMat]
+    const leadArmMesh = new THREE.Mesh(leadGeo, armMats)
+    leadArmMesh.customDepthMaterial = armDepthMat
+    leadArmMesh.receiveShadow = true
+    leadArmMesh.visible = false
+
+    const trailArmMesh = new THREE.Mesh(trailGeo, armMats)
+    trailArmMesh.customDepthMaterial = armDepthMat
+    trailArmMesh.receiveShadow = true
+    trailArmMesh.visible = false
+
+    sculptureRoot.add(leadArmMesh, trailArmMesh)
+
+    return {
+      compMesh,
+      compInnerMat,
+      compEdgeMat,
+      leadArmMesh,
+      trailArmMesh,
+      armOuterMat,
+      armInnerMat,
+      armEdgeMat,
+    }
+  })
 
   // Central Matte Obsidian Wireframe Sphere
   const coreGroup = new THREE.Group()
@@ -1277,60 +2167,48 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   geometriesToDispose.push(coreOrbGeo, coreWire.geometry)
   materialsToDispose.push(coreOrbMat, coreWireMat)
 
-  // Smooth Vermilion Orbital Thread & Warm Ivory Pearls
-  const THREAD_SAMPLES = 96
-  const threadPts = Array.from({ length: THREAD_SAMPLES }, () => new THREE.Vector3())
-
-  const threadOpenCurve = new THREE.CatmullRomCurve3(
-    [
-      new THREE.Vector3(-2.55, -1.18, 1.38),
-      new THREE.Vector3(-1.12, -1.56, 0.98),
-      new THREE.Vector3(0.15, -0.35, -0.35),
-      new THREE.Vector3(1.18, 0.72, 0.25),
-      new THREE.Vector3(2.45, 0.86, -0.58),
-      new THREE.Vector3(1.55, -0.52, -1.16),
-      new THREE.Vector3(-1.25, -0.28, -0.68),
-      new THREE.Vector3(-2.88, -0.78, 0.62),
-    ],
-    true,
-    'centripetal',
-  )
-
+  // GPU-morphed Vermilion Orbital Thread & Warm Ivory Pearls
+  const { geom: threadGeo, openSamples: threadOpenSamples, closedSamples: threadClosedSamples } =
+    createGpuRedThreadGeometry(
+      (u, out) => threadOpenCurve.getPointAt(u, out),
+      evalThreadClosed,
+    )
   const threadMat = new THREE.MeshStandardMaterial({
-    color: 0xc81d16,
-    emissive: 0x350503,
+    color: 0xe2161f,
+    emissive: 0x4a0408,
     emissiveIntensity: 1.0,
     roughness: 0.28,
     metalness: 0.1,
+    transparent: true,
+    opacity: 0,
   })
-  let threadCurve = new THREE.CatmullRomCurve3(threadPts, true, 'centripetal')
-  const threadMesh = new THREE.Mesh(new THREE.TubeGeometry(threadCurve, 120, 0.028, 10, true), threadMat)
-  threadMesh.castShadow = true
+  const threadDepthMat = patchRedThreadMaterial(threadMat, threadMorphU, openScaleU)
+  const threadMesh = new THREE.Mesh(threadGeo, threadMat)
+  threadMesh.customDepthMaterial = threadDepthMat
+  threadMesh.visible = false
   sculptureRoot.add(threadMesh)
-  materialsToDispose.push(threadMat)
+  geometriesToDispose.push(threadGeo)
+  materialsToDispose.push(threadMat, threadDepthMat)
 
   const pearlGeo = new THREE.SphereGeometry(0.12, 24, 24)
   geometriesToDispose.push(pearlGeo)
-  // Offsets tuned so pearl 0 sits at 8 o'clock in OPEN & ~7:45 front in CLOSED, pearl 1 sits at ~3:15 right in CLOSED!
   const pearlBaseOffsets = [0.0, 0.38]
   const pearls = pearlBaseOffsets.map(() => {
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xf6eedd,
+      color: 0xf0dcbc,
       emissive: 0x2a1e14,
       emissiveIntensity: 1.0,
       roughness: 0.24,
       metalness: 0.05,
       transparent: true,
-      opacity: 1.0,
+      opacity: 0,
     })
     materialsToDispose.push(mat)
     const m = new THREE.Mesh(pearlGeo, mat)
-    m.castShadow = true
+    m.visible = false
     sculptureRoot.add(m)
     return m
   })
-
-  const threadClosedQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.34, -0.18, 0.24))
 
   const draftingGroup = new THREE.Group()
   sculptureRoot.add(draftingGroup)
@@ -1338,9 +2216,9 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
   const dashedMat = new THREE.LineDashedMaterial({
     color: lightMode ? 0x101c35 : 0xffffff,
     transparent: true,
-    opacity: lightMode ? 0.28 : 0.24,
-    dashSize: 0.09,
-    gapSize: 0.14,
+    opacity: 0,
+    dashSize: 0.04,
+    gapSize: 0.08,
   })
   materialsToDispose.push(dashedMat)
 
@@ -1359,14 +2237,16 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     return line
   }
 
-  const guideArc1 = createDashedArc(3.35, 2.55, 0.45, 2.65, new THREE.Euler(0.16, -0.14, 0.12))
-  const guideArc2 = createDashedArc(3.45, 2.50, -1.65, 0.35, new THREE.Euler(-0.2, 0.18, -0.16))
+  const guideArc1 = createDashedArc(1.72, 1.16, 0.32, 2.75, new THREE.Euler(0.06, -0.06, 0.02))
+  guideArc1.position.set(0.32, 0.72, -0.10)
+  const guideArc2 = createDashedArc(2.50, 1.68, -1.35, 0.20, new THREE.Euler(-0.10, 0.10, -0.04))
+  guideArc2.position.set(1.94, -0.04, 0.05)
   draftingGroup.add(guideArc1, guideArc2)
 
   const crossMat = new THREE.LineBasicMaterial({
-    color: lightMode ? 0x101c35 : 0xf4ede0,
+    color: lightMode ? 0x101c35 : 0xe8decc,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.85,
   })
   materialsToDispose.push(crossMat)
 
@@ -1382,11 +2262,12 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     return new THREE.LineSegments(geo, crossMat)
   }
 
+  let lightBase = lightMode
   const crosshairSpecs = [
-    { openPos: [-1.25, 1.55, 0.10], closedPos: [-2.85, 1.65, 0.15], size: 0.11 },
-    { openPos: [-3.15, -0.38, -0.15], closedPos: [-2.95, -0.35, -0.15], size: 0.09 },
-    { openPos: [4.42, 0.25, 0.15], closedPos: [3.05, 0.42, -0.20], size: 0.11 },
-    { openPos: [2.45, -1.65, 0.20], closedPos: [2.75, -1.65, 0.20], size: 0.10 },
+    { openPos: [-1.06, 1.48, 0.10], closedPos: [-2.85, 1.65, 0.15], size: 0.13 },
+    { openPos: [-2.82, -0.36, 0.10], closedPos: [-2.95, -0.35, -0.15], size: 0.11 },
+    { openPos: [4.68, 0.36, 0.15], closedPos: [3.05, 0.42, -0.20], size: 0.13 },
+    { openPos: [2.45, -1.65, 0.20], closedPos: [2.75, -1.65, 0.20], size: 0.11 },
   ]
 
   const crosshairs = crosshairSpecs.map((spec) => {
@@ -1398,207 +2279,14 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     return c
   })
 
-  const BAND_STAGGER = [0.0, 0.05, 0.1, 0.15]
-  const _pClosed = new THREE.Vector3()
-  const _nClosed = new THREE.Vector3()
-  const _pCurr = new THREE.Vector3()
-  const _T = new THREE.Vector3()
-  const _N = new THREE.Vector3()
-  const _B = new THREE.Vector3()
-  const _vPos = new THREE.Vector3()
-  const _perpAxis = new THREE.Vector3()
-  const _worldUp = new THREE.Vector3(0, 1, 0)
-  const _openPt = new THREE.Vector3()
+  const _beadOpenWorld = new THREE.Vector3()
+  const _pearlOnThread = new THREE.Vector3()
 
-  const morphPts = Array.from({ length: SEG_U + 1 }, () => new THREE.Vector3())
-  const morphNorms = Array.from({ length: SEG_U + 1 }, () => new THREE.Vector3())
-
-  const updateRibbonGeometry = (geom: THREE.BufferGeometry, k: number, rawProgress: number) => {
-    const stagger = BAND_STAGGER[k]
-    const localT = smoothstep(stagger, stagger + 0.85, rawProgress)
-    const midArc = Math.sin(localT * Math.PI)
-    const openData = OPEN_SAMPLES[k]
-
-    for (let i = 0; i <= SEG_U; i++) {
-      const u = i / SEG_U
-      evalClosedBand(k, u, _pClosed, _nClosed)
-      morphPts[i].lerpVectors(openData.pts[i], _pClosed, localT)
-
-      const nOpen = openData.norms[i]
-      const dotN = nOpen.dot(_nClosed)
-      if (dotN < -0.5) {
-        _perpAxis.crossVectors(nOpen, _worldUp)
-        if (_perpAxis.lengthSq() < 1e-4) _perpAxis.set(1, 0, 0)
-        _perpAxis.normalize()
-        morphNorms[i]
-          .copy(nOpen)
-          .multiplyScalar(1 - localT)
-          .addScaledVector(_nClosed, localT)
-          .addScaledVector(_perpAxis, midArc * 0.85)
-          .normalize()
-      } else {
-        morphNorms[i].lerpVectors(nOpen, _nClosed, localT).normalize()
-      }
-
-      if (midArc > 0.0001) {
-        const breathe = midArc * 0.34 * (0.6 + 0.4 * Math.sin(u * Math.PI))
-        morphPts[i].addScaledVector(morphNorms[i], breathe)
-      }
-    }
-
-    const posAttr = geom.attributes.position as THREE.BufferAttribute
-    const normAttr = geom.attributes.normal as THREE.BufferAttribute
-    const posArr = posAttr.array as Float32Array
-    const normArr = normAttr.array as Float32Array
-
-    const cols = SEG_U + 1
-    const rows = SEG_V + 1
-    const faceVerts = cols * rows
-    const backOffset = faceVerts
-    const topRimOffset = faceVerts * 2
-    const botRimOffset = topRimOffset + cols * 2
-    const startCapOffset = botRimOffset + cols * 2
-    const endCapOffset = startCapOffset + rows * 2
-
-    const halfW = WIDTH * 0.5
-    const halfT = THICKNESS * 0.5
-
-    for (let i = 0; i <= SEG_U; i++) {
-      _pCurr.copy(morphPts[i])
-      if (i === 0) _T.subVectors(morphPts[1], morphPts[0]).normalize()
-      else if (i === SEG_U) _T.subVectors(morphPts[SEG_U], morphPts[SEG_U - 1]).normalize()
-      else _T.subVectors(morphPts[i + 1], morphPts[i - 1]).normalize()
-
-      _B.crossVectors(morphNorms[i], _T)
-      if (_B.lengthSq() < 1e-6) _B.set(0, 1, 0)
-      _B.normalize()
-      _N.crossVectors(_T, _B).normalize()
-
-      for (let j = 0; j < rows; j++) {
-        const v = j / SEG_V
-        const bOffset = (v - 0.5) * WIDTH
-        const idxF = (i * rows + j) * 3
-        const idxB = (backOffset + i * rows + j) * 3
-
-        _vPos.copy(_pCurr).addScaledVector(_B, bOffset).addScaledVector(_N, halfT)
-        posArr[idxF] = _vPos.x
-        posArr[idxF + 1] = _vPos.y
-        posArr[idxF + 2] = _vPos.z
-        normArr[idxF] = _N.x
-        normArr[idxF + 1] = _N.y
-        normArr[idxF + 2] = _N.z
-
-        _vPos.copy(_pCurr).addScaledVector(_B, bOffset).addScaledVector(_N, -halfT)
-        posArr[idxB] = _vPos.x
-        posArr[idxB + 1] = _vPos.y
-        posArr[idxB + 2] = _vPos.z
-        normArr[idxB] = -_N.x
-        normArr[idxB + 1] = -_N.y
-        normArr[idxB + 2] = -_N.z
-
-        if (i === 0) {
-          const scF = (startCapOffset + j * 2) * 3
-          const scB = (startCapOffset + j * 2 + 1) * 3
-          posArr[scF] = posArr[idxF]
-          posArr[scF + 1] = posArr[idxF + 1]
-          posArr[scF + 2] = posArr[idxF + 2]
-          normArr[scF] = -_T.x
-          normArr[scF + 1] = -_T.y
-          normArr[scF + 2] = -_T.z
-          posArr[scB] = posArr[idxB]
-          posArr[scB + 1] = posArr[idxB + 1]
-          posArr[scB + 2] = posArr[idxB + 2]
-          normArr[scB] = -_T.x
-          normArr[scB + 1] = -_T.y
-          normArr[scB + 2] = -_T.z
-        }
-        if (i === SEG_U) {
-          const ecF = (endCapOffset + j * 2) * 3
-          const ecB = (endCapOffset + j * 2 + 1) * 3
-          posArr[ecF] = posArr[idxF]
-          posArr[ecF + 1] = posArr[idxF + 1]
-          posArr[ecF + 2] = posArr[idxF + 2]
-          normArr[ecF] = _T.x
-          normArr[ecF + 1] = _T.y
-          normArr[ecF + 2] = _T.z
-          posArr[ecB] = posArr[idxB]
-          posArr[ecB + 1] = posArr[idxB + 1]
-          posArr[ecB + 2] = posArr[idxB + 2]
-          normArr[ecB] = _T.x
-          normArr[ecB + 1] = _T.y
-          normArr[ecB + 2] = _T.z
-        }
-      }
-
-      const trF = (topRimOffset + i * 2) * 3
-      const trB = (topRimOffset + i * 2 + 1) * 3
-      _vPos.copy(_pCurr).addScaledVector(_B, halfW).addScaledVector(_N, halfT)
-      posArr[trF] = _vPos.x
-      posArr[trF + 1] = _vPos.y
-      posArr[trF + 2] = _vPos.z
-      normArr[trF] = _B.x
-      normArr[trF + 1] = _B.y
-      normArr[trF + 2] = _B.z
-
-      _vPos.copy(_pCurr).addScaledVector(_B, halfW).addScaledVector(_N, -halfT)
-      posArr[trB] = _vPos.x
-      posArr[trB + 1] = _vPos.y
-      posArr[trB + 2] = _vPos.z
-      normArr[trB] = _B.x
-      normArr[trB + 1] = _B.y
-      normArr[trB + 2] = _B.z
-
-      const brF = (botRimOffset + i * 2) * 3
-      const brB = (botRimOffset + i * 2 + 1) * 3
-      _vPos.copy(_pCurr).addScaledVector(_B, -halfW).addScaledVector(_N, halfT)
-      posArr[brF] = _vPos.x
-      posArr[brF + 1] = _vPos.y
-      posArr[brF + 2] = _vPos.z
-      normArr[brF] = -_B.x
-      normArr[brF + 1] = -_B.y
-      normArr[brF + 2] = -_B.z
-
-      _vPos.copy(_pCurr).addScaledVector(_B, -halfW).addScaledVector(_N, -halfT)
-      posArr[brB] = _vPos.x
-      posArr[brB + 1] = _vPos.y
-      posArr[brB + 2] = _vPos.z
-      normArr[brB] = -_B.x
-      normArr[brB + 1] = -_B.y
-      normArr[brB + 2] = -_B.z
-    }
-
-    posAttr.needsUpdate = true
-    normAttr.needsUpdate = true
-    geom.computeBoundingSphere()
-  }
-
-  let lastBuiltProgress = -1
-  let lastThreadProgress = -1
-
-  const updateRedThread = (rawProgress: number) => {
-    const t = smoothstep(0.0, 1.0, rawProgress)
-    for (let i = 0; i < THREAD_SAMPLES; i++) {
-      const u = i / THREAD_SAMPLES
-      const a = u * Math.PI * 2 + 3.45 // starts near 8 o'clock (-2.2, -1.1) in front of Band 1!
-      threadOpenCurve.getPoint(u, _openPt)
-      _pClosed
-        .set(Math.cos(a) * 2.62, Math.sin(a) * 2.24, Math.sin(a * 2.0) * 0.22)
-        .applyQuaternion(threadClosedQuat)
-      threadPts[i].lerpVectors(_openPt, _pClosed, t)
-    }
-    threadCurve = new THREE.CatmullRomCurve3(threadPts, true, 'centripetal')
-    const newGeo = new THREE.TubeGeometry(threadCurve, 112, 0.025, 8, true)
-    const oldGeo = threadMesh.geometry
-    threadMesh.geometry = newGeo
-    oldGeo.dispose()
-    lastThreadProgress = rawProgress
-  }
-
-  let aspect = 16 / 9
   const resize = (width: number, height: number) => {
     const w = Math.max(1, width)
     const h = Math.max(1, height)
     aspect = w / h
+    openScale = computeOpenScale()
     camera.aspect = aspect
     camera.updateProjectionMatrix()
     renderer.setSize(w, h, false)
@@ -1606,11 +2294,20 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
 
   const setLightMode = (light: boolean) => {
     dashedMat.color.setHex(light ? 0x101c35 : 0xffffff)
-    dashedMat.opacity = light ? 0.28 : 0.24
-    crossMat.color.setHex(light ? 0x101c35 : 0xf4ede0)
+    dashedMat.opacity = light ? 0.34 : 0.38
+    crossMat.color.setHex(light ? 0x101c35 : 0xe8decc)
+    openFrame.setLightMode(light)
+    lightBase = light
     if (!transparent) {
       scene.background = new THREE.Color(light ? 0xf7f5f1 : 0x000000)
     }
+  }
+
+  const setMatAlpha = (mat: THREE.Material, alpha: number) => {
+    mat.opacity = alpha
+    const needAlpha = alpha < 0.995
+    mat.transparent = needAlpha
+    mat.depthWrite = !needAlpha
   }
 
   const renderFrame = (
@@ -1624,15 +2321,65 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     const p = Math.max(0, Math.min(1, progress))
     const morphEase = smoothstep(0.0, 1.0, p)
 
-    if (Math.abs(p - lastBuiltProgress) > 0.0001 || lastBuiltProgress < 0) {
-      for (let k = 0; k < 4; k++) {
-        updateRibbonGeometry(ribbonMeshes[k].geometry, k, p)
+    const zNow = cameraZFor(morphEase)
+    const sNow = openScale * (zNow / cameraZFor(0))
+    openFrame.group.scale.setScalar(sNow)
+    openScaleU.value = sNow
+    invOpenScaleU.value = 1 / Math.max(1e-6, sNow)
+
+    // Per-band stagger, shading blend, motif crossfade, inner/rim & arm growth
+    for (let k = 0; k < 4; k++) {
+      const stagger = BAND_STAGGER[k]
+      const t = smoothstep(stagger, stagger + 0.85, p)
+      bandMorphT[k].value = t
+      bandLitBlend[k].value = smoothstep(0.05, 0.42, t)
+      bandTexMorph[k].value = smoothstep(0.22, 0.72, t)
+      bandSecFade[k].value = 1.0 - smoothstep(0.14, 0.44, t)
+
+      const cAlpha = smoothstep(0.06, 0.36, t)
+      bandCompAlpha[k].value = cAlpha
+      const aAlpha = smoothstep(0.24, 0.40, t)
+      bandArmAlpha[k].value = aAlpha
+
+      const entry = bandMeshEntries[k]
+      entry.compMesh.visible = cAlpha > 0.004
+      if (entry.compMesh.visible) {
+        setMatAlpha(entry.compInnerMat, cAlpha)
+        setMatAlpha(entry.compEdgeMat, cAlpha)
+        entry.compMesh.castShadow = cAlpha > 0.3
       }
-      if (lastThreadProgress < 0 || Math.abs(p - lastThreadProgress) > 0.0025 || p === 0 || p === 1) {
-        updateRedThread(p)
+
+      const armVisible = t > 0.23 && aAlpha > 0.004
+      entry.leadArmMesh.visible = armVisible
+      entry.trailArmMesh.visible = armVisible
+      if (armVisible) {
+        setMatAlpha(entry.armOuterMat, aAlpha)
+        setMatAlpha(entry.armInnerMat, aAlpha)
+        setMatAlpha(entry.armEdgeMat, aAlpha)
+        const armCast = aAlpha > 0.3
+        entry.leadArmMesh.castShadow = armCast
+        entry.trailArmMesh.castShadow = armCast
       }
-      lastBuiltProgress = p
     }
+
+    rimFadeU.value = 1.0 - smoothstep(0.02, 0.16, p)
+
+    const threadT = smoothstep(0.0, 1.0, p)
+    threadMorphU.value = threadT
+    const threadHandoff = smoothstep(0.02, 0.20, p)
+    threadFadeU.value = 1.0 - smoothstep(0.10, 0.24, p)
+    threadMesh.visible = threadHandoff > 0.004
+    if (threadMesh.visible) {
+      setMatAlpha(threadMat, threadHandoff)
+      threadMesh.castShadow = threadHandoff > 0.3
+    }
+
+    const dashHandoff = smoothstep(0.02, 0.25, p)
+    dashFadeU.value = 1.0 - dashHandoff
+    const closedDashAlpha = (lightBase ? 0.34 : 0.38) * dashHandoff
+    dashedMat.opacity = closedDashAlpha
+    guideArc1.visible = closedDashAlpha > 0.002
+    guideArc2.visible = closedDashAlpha > 0.002
 
     const coreEase = smoothstep(0.42, 0.92, p)
     coreGroup.visible = coreEase > 0.004
@@ -1644,41 +2391,71 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
 
     const safeElapsed = Math.max(0, elapsed)
     const pearlSpeed = 0.03 * morphEase
+    const beadHandoff = smoothstep(0.02, 0.22, p)
+    const pearl0Blend = smoothstep(0.0, 0.55, p)
     const extraPearlScale = smoothstep(0.25, 0.85, p)
-    for (let i = 0; i < pearls.length; i++) {
-      const u = (((pearlBaseOffsets[i] + safeElapsed * pearlSpeed) % 1) + 1) % 1
-      threadCurve.getPointAt(u, pearls[i].position)
-      if (i === 0) {
-        pearls[i].visible = true
-        pearls[i].scale.setScalar(1.0)
-        pearls[i].material.opacity = 1.0
-      } else {
-        pearls[i].visible = extraPearlScale > 0.01
-        pearls[i].scale.setScalar(THREE.MathUtils.lerp(0.01, 0.86, extraPearlScale))
-        pearls[i].material.opacity = extraPearlScale
-      }
+
+    const u0 = (((pearlBaseOffsets[0] + safeElapsed * pearlSpeed) % 1) + 1) % 1
+    sampleThreadCenter(threadOpenSamples, threadClosedSamples, u0, threadT, sNow, _pearlOnThread)
+    const [bx, by] = openFrame.toLocal(OPEN_BEAD[0], OPEN_BEAD[1])
+    _beadOpenWorld.set(bx * sNow, by * sNow, 20 * sNow)
+    beadTargetWorld.copy(_pearlOnThread)
+
+    beadMorphU.value = pearl0Blend
+    beadFadeU.value = beadHandoff < 0.999 ? 1.0 : 0.0
+
+    pearls[0].position.lerpVectors(_beadOpenWorld, _pearlOnThread, pearl0Blend)
+    pearls[0].scale.setScalar(THREE.MathUtils.lerp((15.6 * sNow) / 0.12, 1.0, pearl0Blend))
+    pearls[0].visible = beadHandoff > 0.004
+    if (pearls[0].visible) {
+      setMatAlpha(pearls[0].material, beadHandoff)
+      pearls[0].castShadow = beadHandoff > 0.3
     }
+
+    const u1 = (((pearlBaseOffsets[1] + safeElapsed * pearlSpeed) % 1) + 1) % 1
+    sampleThreadCenter(threadOpenSamples, threadClosedSamples, u1, threadT, sNow, pearls[1].position)
+    pearls[1].visible = extraPearlScale > 0.01
+    pearls[1].scale.setScalar(THREE.MathUtils.lerp(0.01, 0.86, extraPearlScale))
+    if (pearls[1].visible) {
+      setMatAlpha(pearls[1].material, extraPearlScale)
+      pearls[1].castShadow = extraPearlScale > 0.3
+    }
+
+    openFrame.syncStates()
 
     sculptureRoot.position.x = offsetX
     sculptureRoot.position.y = reducedMotion ? 0 : Math.sin(safeElapsed * 0.72) * 0.045
 
-    const baseZ = THREE.MathUtils.lerp(9.5, 8.45, morphEase)
-    const refAspect = THREE.MathUtils.lerp(1.72, 1.35, morphEase)
-    const targetZ = aspect < refAspect ? baseZ * (refAspect / Math.max(0.55, aspect)) : baseZ
-    camera.position.set(0, 0.02, targetZ)
+    camera.position.set(0, 0.02, zNow)
     camera.lookAt(0, 0, 0)
 
     const maxTilt = THREE.MathUtils.degToRad(5.0)
     sculptureRoot.rotation.y = reducedMotion ? 0 : pointerX * maxTilt + Math.sin(elapsed * 0.22) * 0.022
     sculptureRoot.rotation.x = reducedMotion ? 0 : pointerY * maxTilt + Math.cos(elapsed * 0.18) * 0.016
 
+    guideArc1.position.set(
+      THREE.MathUtils.lerp(0.32, 0, morphEase),
+      THREE.MathUtils.lerp(0.72, 0, morphEase),
+      THREE.MathUtils.lerp(-0.10, 0, morphEase),
+    )
+    guideArc1.scale.setScalar(THREE.MathUtils.lerp(1.0, 1.85, morphEase))
+    guideArc2.position.set(
+      THREE.MathUtils.lerp(1.94, 0, morphEase),
+      THREE.MathUtils.lerp(-0.04, 0, morphEase),
+      THREE.MathUtils.lerp(0.05, 0, morphEase),
+    )
+    guideArc2.scale.setScalar(THREE.MathUtils.lerp(1.0, 1.40, morphEase))
     if (!reducedMotion) {
-      guideArc1.rotation.z = 0.12 + elapsed * 0.01
-      guideArc2.rotation.z = -0.16 - elapsed * 0.008
+      guideArc1.rotation.z = 0.02 + elapsed * 0.01
+      guideArc2.rotation.z = -0.04 - elapsed * 0.008
     }
 
     crosshairs.forEach((c, idx) => {
       const depth = (idx % 2 === 0 ? 1 : -1) * 0.08
+      if (idx < OPEN_CROSSES.length) {
+        const [lx, ly] = openFrame.toLocal(OPEN_CROSSES[idx][0], OPEN_CROSSES[idx][1])
+        c.userData.openPos.set(lx * sNow, ly * sNow, 0.3)
+      }
       c.position.lerpVectors(c.userData.openPos, c.userData.closedPos, morphEase)
       c.position.x += pointerX * depth
       c.position.y -= pointerY * depth
@@ -1690,13 +2467,33 @@ export function createOrbitalSculpture(options: OrbitalSculptureOptions = {}): O
     renderer.render(scene, camera)
   }
 
+  // Warm up all WebGL shader programs upfront so scrolling past progress 0 incurs zero compile stalls
+  bandMeshEntries.forEach((e) => {
+    e.compMesh.visible = true
+    e.leadArmMesh.visible = true
+    e.trailArmMesh.visible = true
+  })
+  threadMesh.visible = true
+  pearls.forEach((p) => (p.visible = true))
+  coreGroup.visible = true
+  renderer.compile(scene, camera)
+  bandMeshEntries.forEach((e) => {
+    e.compMesh.visible = false
+    e.leadArmMesh.visible = false
+    e.trailArmMesh.visible = false
+  })
+  threadMesh.visible = false
+  pearls.forEach((p) => (p.visible = false))
+  coreGroup.visible = false
+
   return {
     domElement: renderer.domElement,
     resize,
     setLightMode,
     renderFrame,
     dispose() {
-      threadMesh.geometry.dispose()
+      sculptureRoot.remove(openFrame.group)
+      openFrame.dispose()
       geometriesToDispose.forEach((g) => g.dispose())
       texturesToDispose.forEach((t) => t.dispose())
       materialsToDispose.forEach((m) => m.dispose())

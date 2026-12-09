@@ -69,8 +69,8 @@ function pointAt(T: PathData, f: number): [number, number] {
   ]
 }
 
-const TA = [539, 424, 564, 496, 616, 498, 660, 444]
-const TB = [539, 424, 566, 512, 608, 518, 646, 476]
+const TA = [499, 424, 540, 508, 618, 508, 678, 456]
+const TB = [499, 424, 544, 514, 624, 518, 690, 476]
 const tailPath = (e: number) => {
   const q = TA.map((a, i) => lerp(a, TB[i], e))
   return `M${q[0]} ${q[1]} C${q[2]} ${q[3]} ${q[4]} ${q[5]} ${q[6]} ${q[7]}`
@@ -432,6 +432,7 @@ export function ThreadStory({
   }, [booted])
 
   useEffect(() => {
+    glFailedRef.current = false
     let raf = 0
     const tick = (t: number) => {
       if (startRef.current === null) startRef.current = t
@@ -470,7 +471,7 @@ export function ThreadStory({
             lightMode: isLightRef.current,
             smallScreen: (window.innerWidth || 1280) < 720,
           })
-          handle.resize(712, 586)
+          handle.resize(782, 610)
           glRef.current = handle
         } catch {
           glFailedRef.current = true
@@ -586,7 +587,7 @@ export function ThreadStory({
     if (f > 0.002 && f < 0.998) act = pointAt(path, f)
   })
   const hd: [number, number] = act || [0, 0]
-  const headR = 16 + Math.min(14, Math.abs(v) * 0.25)
+  const headR = 19 + Math.min(14, Math.abs(v) * 0.25)
 
   const appear = (top: number, off = 0, span = 260) => {
     const e = out(ramp(y + 720 - top - off, 0, span))
@@ -803,7 +804,7 @@ export function ThreadStory({
                 d={tailPath(inOut(ramp(u, 0.15, 0.85)))}
                 fill="none"
                 stroke="#b4140f"
-                strokeWidth="2.6"
+                strokeWidth="3.6"
                 strokeLinecap="round"
                 style={{ opacity: ramp(sealAmt, 0.6, 1) }}
               />
@@ -814,10 +815,10 @@ export function ThreadStory({
           <div
             style={{
               position: 'absolute',
-              left: `${extraX + 548}px`,
-              top: '52px',
-              width: '712px',
-              height: '586px',
+              left: `${extraX + 524}px`,
+              top: '44px',
+              width: '782px',
+              height: '610px',
               transform: `translate(${fx.toFixed(1)}px, ${fy.toFixed(1)}px)`,
               pointerEvents: 'none',
             }}
@@ -834,7 +835,7 @@ export function ThreadStory({
             />
           </div>
 
-          <div style={{ position: 'absolute', left: `${82 + extraX}px`, top: '138px', width: '900px', height: '569px', transformOrigin: '0 0', transform: 'scale(0.646)', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', left: `${42 + extraX}px`, top: '138px', width: '900px', height: '569px', transformOrigin: '0 0', transform: 'scale(0.646)', pointerEvents: 'none' }}>
             <AkifMark uid="t" progress={write} seal={sealAmt} wash={isLight ? 0.28 : 0} brush theme={theme} />
           </div>
 
@@ -1009,24 +1010,24 @@ export function ThreadStory({
           <svg width={designW} height="720" viewBox={`0 0 ${designW} 720`} aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
             <defs>
               <mask id="jmask" maskUnits="userSpaceOnUse" x="-100" y="0" width={designW + 200} height="720">
-                <path d={paths.J2.d} pathLength="1" fill="none" stroke="#ffffff" strokeWidth="8" style={{ strokeDasharray: '1 3', strokeDashoffset: 1 - jf2 }} />
+                <path d={paths.J2.d} pathLength="1" fill="none" stroke="#ffffff" strokeWidth="11" style={{ strokeDasharray: '1 3', strokeDashoffset: 1 - jf2 }} />
               </mask>
             </defs>
-            <path d={paths.J1.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="3" strokeLinecap="round" style={threadStyle(jf1)} />
-            <path d={paths.J2.d} fill="none" stroke={pal.thread} strokeWidth="2.5" strokeDasharray="2 9" strokeLinecap="round" mask="url(#jmask)" />
-            <path d={paths.J3.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="3" strokeLinecap="round" style={threadStyle(jf3)} />
-            <circle cx={jhead[0]} cy={jhead[1]} r="16" fill={pal.thread} fillOpacity="0.22" style={{ opacity: jp > 0.002 && jp < 0.998 ? 1 : 0 }} />
-            <circle cx={jhead[0]} cy={jhead[1]} r="5" fill={pal.thread} style={{ opacity: jp > 0.002 && jp < 0.998 ? 1 : 0 }} />
+            <path d={paths.J1.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="5" strokeLinecap="round" style={threadStyle(jf1)} />
+            <path d={paths.J2.d} fill="none" stroke={pal.thread} strokeWidth="4" strokeDasharray="3 11" strokeLinecap="round" mask="url(#jmask)" />
+            <path d={paths.J3.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="5" strokeLinecap="round" style={threadStyle(jf3)} />
+            <circle cx={jhead[0]} cy={jhead[1]} r="19" fill={pal.thread} fillOpacity="0.22" style={{ opacity: jp > 0.002 && jp < 0.998 ? 1 : 0 }} />
+            <circle cx={jhead[0]} cy={jhead[1]} r="6.5" fill={pal.thread} style={{ opacity: jp > 0.002 && jp < 0.998 ? 1 : 0 }} />
           </svg>
           {stopData.map((s, i) => (
             <div key={s[0]}>
               <div
                 style={{
                   position: 'absolute',
-                  left: `${s[3] - 8}px`,
-                  top: `${s[4] - 8}px`,
-                  width: '16px',
-                  height: '16px',
+                  left: `${s[3] - 9}px`,
+                  top: `${s[4] - 9}px`,
+                  width: '18px',
+                  height: '18px',
                   boxSizing: 'border-box',
                   borderRadius: '50%',
                   border: `2px ${i === 3 ? 'dashed ' : 'solid '}${pal.thread}`,
@@ -1702,12 +1703,12 @@ export function ThreadStory({
             viewBox={`0 0 ${designW} 9480`}
             style={{ position: 'absolute', left: 0, top: `${-y}px`, overflow: 'visible' }}
           >
-            <path d={paths.P1.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="3" strokeLinecap="round" style={threadStyle(f1)} />
-            <path d={paths.P2.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="3" strokeLinecap="round" style={threadStyle(f2)} />
-            <path d={paths.P5.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="3" strokeLinecap="round" style={threadStyle(f5)} />
-            <path d={paths.P6.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="3" strokeLinecap="round" style={threadStyle(f6)} />
+            <path d={paths.P1.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="5" strokeLinecap="round" style={threadStyle(f1)} />
+            <path d={paths.P2.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="5" strokeLinecap="round" style={threadStyle(f2)} />
+            <path d={paths.P5.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="5" strokeLinecap="round" style={threadStyle(f5)} />
+            <path d={paths.P6.d} pathLength="1" fill="none" stroke={pal.thread} strokeWidth="5" strokeLinecap="round" style={threadStyle(f6)} />
             <circle cx={hd[0]} cy={hd[1]} r={headR} fill={pal.thread} fillOpacity="0.22" style={{ opacity: act ? 1 : 0 }} />
-            <circle cx={hd[0]} cy={hd[1]} r="5" fill={pal.thread} style={{ opacity: act ? 1 : 0 }} />
+            <circle cx={hd[0]} cy={hd[1]} r="6.5" fill={pal.thread} style={{ opacity: act ? 1 : 0 }} />
           </svg>
         </div>
       </div>
